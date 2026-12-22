@@ -71,13 +71,16 @@ jobs:
           }
           if (!tayyor) { console.error('XATO: bot manzili ochilmadi'); process.exit(1); }
           await tg('setWebhook', { url: manzil, secret_token: createHash('sha256').update(t).digest('hex'),
-            allowed_updates: ['message', 'callback_query'], max_connections: 5, drop_pending_updates: true });
+            allowed_updates: ['message', 'callback_query'], max_connections: 5, drop_pending_updates: false });
           await tg('setMyCommands', { commands: [
             { command: 'post', description: '3 ta yangilikdan birini tanlash' },
+            { command: 'radar', description: 'Boshqa kanallarda bor, bizda yoq' },
+            { command: 'maslahat', description: 'Bugun nima post qilsam?' },
+            { command: 'dayjest', description: 'Haftalik dayjest tayyorlash' },
             { command: 'menu', description: 'Sozlamalar' },
             { command: 'limit', description: 'Bugungi limit' },
             { command: 'yordam', description: 'Nimalar qila olaman' }] });
-          await tg('sendMessage', { chat_id: chat, text: '🚀 Yangi bot ishga tushdi va endi doim yoniq!\n\nBoshlash uchun /post yoki /menu bosing.' });
+          await tg('sendMessage', { chat_id: chat, text: '🚀 Bot yangilandi va ishlayapti!\n\nBoshlash uchun /post yoki /menu bosing.' });
           console.log('TAYYOR');
           JS
           node ula.mjs
