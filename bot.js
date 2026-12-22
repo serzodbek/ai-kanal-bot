@@ -10,7 +10,7 @@ const IMZO = '@suniy_intellekt7 | <a href="https://www.instagram.com/suniy_intel
   ' | <a href="https://x.com/suniyintellekt7">X</a>';
 const RASM_YOZUVI = 't.me/suniy_intellekt7';
 const SOATLAR = [9, 14, 20];             // Toshkent vaqti (UTC+5)
-const MATN_MODEL = 'gemini-3.8-flash';
+const MATN_MODELLAR = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];  // band bo'lsa, keyingisi
 const RASM_MODELLAR = ['gemini-nano-banana-3', 'gemini-nano-banana-2.1'];  // birinchisi ishlamasa, ikkinchisi
 const LENTALAR = [
   'https://techcrunch.com/category/artificial-intelligence/feed/',
@@ -242,14 +242,25 @@ async function gemini(tana) {
 }
 
 async function matnYoz(sorov) {
-  const t = (await gemini({ model: MATN_MODEL, input: sorov })).filter(c => c.type === 'text').map(c => c.text).join('');
-  if (!t) throw new Error('Gemini bo\'sh javob berdi');
-  return t;
+  let xato;
+  // Gemini band bo'lsa, boshqa modelga o'tadi, keyin kutib yana urinadi
+  for (const kutish of [0, 30, 90, 180]) {
+    await uxla(kutish * 1000);
+    for (const model of MATN_MODELLAR) {
+      try {
+        const t = (await gemini({ model, input: sorov })).filter(c => c.type === 'text').map(c => c.text).join('');
+        if (t) return t;
+        xato = new Error('Gemini bo\'sh javob berdi');
+      } catch (e) { xato = e; console.log(model + ': ' + tozala(e)); }
+    }
+  }
+  throw xato;
 }
 
 async function rasmYasa(sorov) {
   let xato;
-  for (const model of RASM_MODELLAR) {
+  for (const model of [...RASM_MODELLAR, ...RASM_MODELLAR]) {
+    if (xato) await uxla(15000);
     try {
       const c = (await gemini({
         model, input: [{ type: 'text', text: sorov }],
