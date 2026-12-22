@@ -21,6 +21,8 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           JADVAL: ${{ github.event_name }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          CF_ID: ${{ secrets.CF_ID }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
       - if: always()
         run: |
           [ -f korilgan.json ] || exit 0
