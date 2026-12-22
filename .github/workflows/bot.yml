@@ -1,32 +1,83 @@
 name: bot
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '47 2 * * *'
-    - cron: '47 7 * * *'
-    - cron: '47 13 * * *'
-permissions:
-  contents: write
+  push:
+    branches: [main]
+    paths: [worker.js, .github/workflows/bot.yml]
 concurrency: bot
 jobs:
-  bot:
+  joylash:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CF_DEPLOY }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ID }}
+      GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      ADMIN_ID: ${{ secrets.ADMIN_ID }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick fonts-dejavu-core
-      - run: node bot.js
-        env:
-          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          JADVAL: ${{ github.event_name }}
-          ADMIN_ID: ${{ secrets.ADMIN_ID }}
-          CF_ID: ${{ secrets.CF_ID }}
-          CF_TOKEN: ${{ secrets.CF_TOKEN }}
-      - if: always()
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tayyorlash
         run: |
-          [ -f korilgan.json ] || exit 0
-          git config user.name bot
-          git config user.email bot@users.noreply.github.com
-          git add korilgan.json
-          git diff --cached --quiet || (git commit -m xotira && git pull --rebase && git push)
+          cat > tayyorla.mjs <<'JS'
+          import fs from 'fs';
+          const e = process.env;
+          for (const k of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'GEMINI_KEY', 'BOT_TOKEN', 'ADMIN_ID'])
+            if (!(e[k] || '').trim()) { console.error('XATO: secret yo\'q: ' + k.replace('CLOUDFLARE_API_TOKEN', 'CF_DEPLOY').replace('CLOUDFLARE_ACCOUNT_ID', 'CF_ID')); process.exit(1); }
+          if (!fs.existsSync('worker.js')) { console.error('XATO: worker.js fayli yuklanmagan'); process.exit(1); }
+          const id = e.CLOUDFLARE_ACCOUNT_ID.trim();
+          const url = 'https://api.cloudflare.com/client/v4/accounts/' + id + '/workers/subdomain';
+          const headers = { authorization: 'Bearer ' + e.CLOUDFLARE_API_TOKEN.trim(), 'content-type': 'application/json' };
+          let j = await (await fetch(url, { headers })).json();
+          if (!(j.result && j.result.subdomain))
+            j = await (await fetch(url, { method: 'PUT', headers, body: JSON.stringify({ subdomain: 'ai-kanal-' + id.slice(0, 8) }) })).json();
+          if (!(j.result && j.result.subdomain)) { console.error('XATO: Cloudflare: ' + JSON.stringify(j.errors)); process.exit(1); }
+          fs.writeFileSync('/tmp/manzil', 'https://ai-kanal-bot.' + j.result.subdomain + '.workers.dev/');
+          fs.writeFileSync('/tmp/kalitlar.json', JSON.stringify({ GEMINI_KEY: e.GEMINI_KEY.trim(), BOT_TOKEN: e.BOT_TOKEN.trim(), ADMIN_ID: e.ADMIN_ID.trim() }));
+          const c = { name: 'ai-kanal-bot', main: 'worker.js', compatibility_date: '2026-12-01', workers_dev: true,
+            ai: { binding: 'AI' }, images: { binding: 'IMAGES' }, triggers: { crons: ['*/10 * * * *'] },
+            observability: { enabled: true },
+            durable_objects: { bindings: [{ name: 'BOT', class_name: 'Bot' }] } };
+          fs.writeFileSync('yangi.json', JSON.stringify({ ...c, exports: { Bot: { type: 'durable-object', storage: 'sqlite' } } }));
+          fs.writeFileSync('eski.json', JSON.stringify({ ...c, migrations: [{ tag: 'v1', new_sqlite_classes: ['Bot'] }] }));
+          JS
+          node tayyorla.mjs
+      - name: Cloudflare ga joylash
+        run: |
+          export CLOUDFLARE_API_TOKEN="$(printf %s "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf %s "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          K=yangi.json
+          npx --yes wrangler@4 deploy -c $K || { K=eski.json; npx --yes wrangler@4 deploy -c $K; }
+          npx --yes wrangler@4 secret bulk /tmp/kalitlar.json -c $K
+      - name: Telegramga ulash
+        run: |
+          cat > ula.mjs <<'JS'
+          import fs from 'fs';
+          import { createHash } from 'crypto';
+          const t = process.env.BOT_TOKEN.trim(), chat = process.env.ADMIN_ID.trim();
+          const tg = async (m, b) => {
+            const j = await (await fetch('https://api.telegram.org/bot' + t + '/' + m,
+              { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+            if (!j.ok) { console.error('XATO: Telegram ' + m + ': ' + j.description); process.exit(1); }
+          };
+          const manzil = fs.readFileSync('/tmp/manzil', 'utf8');
+          let tayyor = false;
+          for (let i = 0; i < 24 && !tayyor; i++) {
+            try { tayyor = (await fetch(manzil)).ok; } catch {}
+            if (!tayyor) await new Promise(r => setTimeout(r, 5000));
+          }
+          if (!tayyor) { console.error('XATO: bot manzili ochilmadi'); process.exit(1); }
+          await tg('setWebhook', { url: manzil, secret_token: createHash('sha256').update(t).digest('hex'),
+            allowed_updates: ['message', 'callback_query'], max_connections: 5, drop_pending_updates: true });
+          await tg('setMyCommands', { commands: [
+            { command: 'post', description: '3 ta yangilikdan birini tanlash' },
+            { command: 'menu', description: 'Sozlamalar' },
+            { command: 'limit', description: 'Bugungi limit' },
+            { command: 'yordam', description: 'Nimalar qila olaman' }] });
+          await tg('sendMessage', { chat_id: chat, text: '🚀 Yangi bot ishga tushdi va endi doim yoniq!\n\nBoshlash uchun /post yoki /menu bosing.' });
+          console.log('TAYYOR');
+          JS
+          node ula.mjs
