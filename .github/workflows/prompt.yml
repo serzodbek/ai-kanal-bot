@@ -25,11 +25,11 @@ jobs:
           cat > prompt.js <<'KOD'
           import { DurableObject } from 'cloudflare:workers';
           const KANAL = '@suniy_intellekt7', HAVOLA = 'https://t.me/suniy_intellekt7';
-          const SOZ = { nom: 'olmos', belgi: '💎', bosh: 30, dost: 30, kunlik: 2, natija: 3, narx: 10,
+          const SOZ = { nom: 'olmos', belgi: '💎', bosh: 30, dost: 30, kunlik: 2, natija: 3, narx: 10, ism: 10,
             ig: 'https://www.instagram.com/suniy_intellekt7', yt: '', x: 'https://x.com/suniyintellekt7' };
-          const RAQAM = { bosh: 'Boshlang\'ich sovg\'a', dost: 'Har bir do\'st uchun', kunlik: 'Kunlik sovg\'a', natija: 'Natijasini ko\'rsatgani uchun', narx: 'Yangi promptning narxi' };
+          const RAQAM = { bosh: 'Boshlang\'ich sovg\'a', dost: 'Har bir do\'st uchun', kunlik: 'Kunlik sovg\'a', natija: 'Natijasini ko\'rsatgani uchun', narx: 'Yangi promptning narxi', ism: 'Ismga rasm narxi' };
           const TARMOQ = { ig: ['📸 Instagram', /^https:\/\/(www\.)?instagram\.com\/\S+$/], yt: ['▶️ YouTube', /^https:\/\/((www\.|m\.)?youtube\.com|youtu\.be)\/\S+$/], x: ['𝕏', /^https:\/\/(www\.)?(x|twitter)\.com\/\S+$/] };
-          const M = { r: '🖼 Promptlar ro\'yxati', v: '🎯 Vazifalar', d: '👥 Do\'st chaqirish', p: '👤 Profil', y: '❓ Yordam', a: '⚙️ Admin' };
+          const M = { i: '✍️ Ismingga rasm', r: '🖼 Promptlar ro\'yxati', v: '🎯 Vazifalar', d: '👥 Do\'st chaqirish', p: '👤 Profil', y: '❓ Yordam', a: '⚙️ Admin' };
           const KUNIGA = 3, JAMI = 60; // rasm tekshirish: bir odamga va hammaga, kuniga
           // ===== Tayyor to'plam: bot shu oila rasmidan namunalarni o'zi yasaydi =====
           const TAYYOR = [
@@ -327,6 +327,20 @@ jobs:
             'KKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKK' +
             'KKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKK' +
             'KKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/9k=';
+          const USLUB = [ // ismdan rasm
+            ["🌹 Atirguldan", "large letters made entirely of fresh red roses on dark wet stone. Water drops on petals, soft golden light. Top view, realistic luxury photo, 4:5."],
+            ["✨ Oltindan", "a shiny gold name necklace with tiny diamonds, lying on black velvet. Soft sparkle, shallow focus, realistic jewelry photo, 4:5."],
+            ["🌃 Neon", "a glowing pink and blue neon sign on a dark brick wall. Rain, reflections on wet ground, night street, realistic photo, 4:5."],
+            ["🎄 Yangi yil", "large letters made of warm string lights and pine branches in deep snow. Red ornaments, falling snow, cozy evening, realistic photo, 4:5."],
+            ["❄️ Muzdan", "large letters carved from clear blue ice, frozen flowers inside. Snowy forest, sunrise shining through, realistic photo, 4:5."],
+            ["🍫 Shokoladdan", "thick chocolate letters in an open gift box, melted chocolate, strawberries, gold dust. Dark background, realistic food photo, 4:5."],
+            ["🎂 Tortda", "elegant cream letters on a white birthday cake with berries and lit candles. Blurred party lights, realistic food photo, 4:5."],
+            ["⚽ Futbolkada", "the name on the back of a blue and white football shirt with number 7, no logos. Player seen from behind in a full stadium, night lights, realistic, 4:5."],
+            ["🧵 Suzanida", "silk embroidery on a traditional Uzbek suzani, red flowers and pomegranates around. Visible stitches, side light, realistic close-up, 4:5."],
+            ["🎈 Sharlardan", "giant glossy pink and gold foil balloons floating in a bright room, confetti on the floor. Daylight, realistic photo, 4:5."]];
+          const ISM = /^[\p{L}][\p{L}' -]{1,19}$/u;
+          const ismla = t => t.replace(/[‘’ʻʼ`´]/g, "'").replace(/\s+/g, ' ').trim().toUpperCase();
+          const ismPrompt = (ism, k) => 'The name "' + ism + '" as ' + USLUB[k][1] + ' Correct spelling, every letter clear.';
           const YASA = 10; // kuniga nechta: post botning rasm limitiga tegmasin
           const h = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const hash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -352,7 +366,7 @@ jobs:
                 'ol (odam INTEGER, pr INTEGER, natija INTEGER DEFAULT 0, PRIMARY KEY (odam, pr))',
                 'vz (id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT, matn TEXT, kod TEXT, token INTEGER)',
                 'bj (odam INTEGER, vz INTEGER, PRIMARY KEY (odam, vz))',
-                'fl (uniq TEXT PRIMARY KEY)', 'sn (k TEXT PRIMARY KEY, n INTEGER)',
+                'fl (uniq TEXT PRIMARY KEY)', 'im (odam INTEGER, ism TEXT, us INTEGER, PRIMARY KEY (odam, ism, us))', 'sn (k TEXT PRIMARY KEY, n INTEGER)',
                 'kv (k TEXT PRIMARY KEY, v TEXT)', 'upd (id INTEGER PRIMARY KEY)'])
                 this.sql.exec('CREATE TABLE IF NOT EXISTS ' + s);
               try { this.sql.exec('ALTER TABLE pm ADD COLUMN ser INTEGER'); } catch (e) {} // ustun allaqachon bor
@@ -395,7 +409,7 @@ jobs:
             odam(kim) { return this.bir('SELECT * FROM us WHERE id=?', kim); }
             pr(id) { return this.bir('SELECT * FROM pm WHERE id=?', Number(id) || 0); }
             menyu(kim) {
-              const k = [[M.r], [M.v, M.d], [M.p, M.y]];
+              const k = [[M.r], [M.i], [M.v, M.d], [M.p, M.y]];
               if (kim === this.egasi) k.push([M.a]);
               return { keyboard: k.map(q => q.map(text => ({ text }))), resize_keyboard: true, is_persistent: true };
             }
@@ -466,22 +480,24 @@ jobs:
             // ===== Xabarlar =====
             async xabar(m, kim) {
               let t = (m.text || '').trim(), kimdan = null, keyin = null;
-              const st = t.match(/^\/start(?:@\w+)?(?:\s+(?:p(\d{1,9}))?_(\d{1,16}))?/);
-              if (st) { kimdan = Number(st[2]) || null; keyin = Number(st[1]) || null; }
+              const st = t.match(/^\/start(?:@\w+)?(?:\s+(?:p(\d{1,9})|(i))?_(\d{1,16}))?/);
+              if (st) { kimdan = Number(st[3]) || null; keyin = st[2] ? -1 : Number(st[1]) || null; }  // -1: ismga rasm
               const buyruq = st || t.startsWith('/') || Object.values(M).includes(t);
               if (buyruq) this.qoy('h' + kim, null);
               if (!await this.otkaz(kim, kimdan, keyin)) return;
               const holat = this.ol('h' + kim);
               if (kim === this.egasi && await this.adminXabar(m, t, kim, holat, buyruq)) return;
               if (st) {
-                if (keyin) { this.qoy('keyin' + kim, null); if (this.pr(keyin)?.ochiq) return this.royxat(kim, keyin); }
+                if (keyin) { this.qoy('keyin' + kim, null); if (keyin === -1) return this.ismSora(kim); if (this.pr(keyin)?.ochiq) return this.royxat(kim, keyin); }
                 return this.yoz(kim, 'Kerakli bo\'limni tanlang 👇', null, this.menyu(kim));
               }
               if (t === M.r || /^\/royxat/.test(t)) return this.royxat(kim);
+              if (t === M.i || /^\/ism/.test(t)) return this.ismSora(kim);
               if (t === M.v || /^\/vazifa/.test(t)) return this.vazifalar(kim);
               if (t === M.d || /^\/dost/.test(t)) return this.dost(kim);
               if (t === M.p || /^\/profil/.test(t)) return this.profil(kim);
               if (t === M.y || /^\/yordam/.test(t)) return this.yordam(kim);
+              if (holat?.i) return this.ismKeldi(kim, t);
               if (holat?.v && t) return this.kodTekshir(kim, holat.v, t);
               if (holat?.n && m.photo) return this.natija(kim, holat.n, m.photo);
               if (holat?.n) return this.yoz(kim, 'Rasmni oddiy rasm qilib yuboring (fayl emas).');
@@ -550,6 +566,49 @@ jobs:
             }
             ulash(uz, matn) { return 'https://t.me/share/url?url=' + encodeURIComponent(uz) + '&text=' + encodeURIComponent(matn); }
 
+            // ===== Ismingga rasm =====
+            ismSora(kim) {
+              this.qoy('h' + kim, { i: 1 });
+              return this.yoz(kim, '✍️ <b>Ismingga rasm</b>\n\nKimning ismi? O\'zingiz, onangiz, do\'stingiz... Yozing 👇');
+            }
+            ismKeldi(kim, t) {
+              const ism = ismla(t);
+              if (!ISM.test(ism)) return this.yoz(kim, 'Faqat ismni yozing: 2 tadan 20 tagacha harf, raqam va belgisiz. Masalan: Madina');
+              return this.uslublar(kim, ism);
+            }
+            uslublar(kim, ism) {
+              const bor = new Set(this.q('SELECT us FROM im WHERE odam=? AND ism=?', kim, ism).map(x => x.us)), k = [];
+              USLUB.forEach((u, i) => { if (i % 2 === 0) k.push([]); k[k.length - 1].push({ text: (bor.has(i) ? '✅ ' : '') + u[0], callback_data: 'I:' + i + ':' + ism }); });
+              return this.yoz(kim, '<b>' + h(ism) + '</b>\n\nUslubni tanlang. Bittasi: ' + this.t(this.s.ism) + ', sizda: ' + this.t(this.odam(kim).token) +
+                (ism.length > 11 ? '\n\n💡 Uzun ismda AI harfda adashishi mumkin. Qisqasini ham sinab ko\'ring.' : ''), k);
+            }
+            async ismOl(kim, k, ism, javob) {
+              if (!USLUB[k] || !ISM.test(ism || '')) return javob('Ismni qaytadan yozing', true);
+              const men = kim === this.egasi, narx = this.s.ism, bor = this.bir('SELECT us FROM im WHERE odam=? AND ism=? AND us=?', kim, ism, k);
+              let yechildi = false;
+              if (!men && !bor) {
+                if (!this.bir('UPDATE us SET token=token-? WHERE id=? AND token>=? RETURNING token', narx, kim, narx)) {
+                  await javob();
+                  return this.yoz(kim, '🔒 Buning narxi ' + this.t(narx) + '. Sizga yana <b>' + this.t(narx - this.odam(kim).token) + '</b> kerak.\n\n1 ta do\'st = +' + this.t(this.s.dost), [[{ text: M.d, callback_data: 'd' }], [{ text: M.v, callback_data: 'v' }]]);
+                }
+                this.q('INSERT INTO im VALUES (?,?,?)', kim, ism, k);
+                yechildi = true;
+              }
+              await javob();
+              try {
+                const matn = ismPrompt(ism, k), tar = this.tarmoqlar(), tugma = [];
+                if (matn.length <= 256) tugma.push([{ text: '📋 Nusxa olish', copy_text: { text: matn } }]);
+                tugma.push([{ text: '🎨 Boshqa uslub', callback_data: 'j:' + ism }, { text: '✍️ Boshqa ism', callback_data: 'j' }],
+                  [{ text: '📤 Do\'stga yuborish: +' + this.t(this.s.dost), url: this.ulash('https://t.me/' + await this.nomi() + '?start=i_' + kim, 'Ismingizdan chiroyli rasm yasang, prompti shu yerda 🎁') }]);
+                if (tar.length) tugma.push(tar);
+                await this.yoz(kim, '<b>' + h(ism) + '</b> · ' + USLUB[k][0] + '\n\n<pre>' + h(matn) + '</pre>\n\n1. Matn ustiga bosing, nusxa olinadi\n2. Gemini yoki ChatGPT\'ga yuboring, rasm qo\'shish shart emas\n\nHarfi xato chiqsa, «fix the spelling: ' + h(ism) + '» deb yozing.' +
+                  (yechildi ? '\n\nQoldi: ' + this.t(this.odam(kim).token) : ''), tugma);
+              } catch (e) {
+                if (yechildi) { this.q('DELETE FROM im WHERE odam=? AND ism=? AND us=?', kim, ism, k); this.q('UPDATE us SET token=token+? WHERE id=?', narx, kim); }
+                throw e;
+              }
+            }
+
             // ===== Profil, do'st, yordam =====
             async profil(kim) {
               const o = this.odam(kim), n = this.bir('SELECT COUNT(*) n FROM ol JOIN pm ON pm.id=ol.pr WHERE odam=?', kim).n;
@@ -564,7 +623,7 @@ jobs:
             }
             yordam(kim) {
               return this.yoz(kim, '❓ <b>Qanday ishlaydi</b>\n\n1. «' + M.r + '»dan yoqqan rasmni toping\n2. Promptni oling va nusxalang\n3. Gemini yoki ChatGPT\'ga o\'z rasmingiz bilan yuboring\n\n' +
-                '<b>' + h(this.s.nom) + ' ' + this.s.belgi + ' yig\'ish:</b>\n• Do\'st chaqirish: +' + this.s.dost + '\n• Vazifalar bajarish\n\nBir marta olingan prompt sizniki, qayta ko\'rish bepul. ' + this.s.belgi + ' faqat shu bot ichida ishlaydi, pulga almashmaydi.', this.tarmoqlar().length ? [this.tarmoqlar()] : null);
+                '✍️ <b>Ismingga rasm:</b> ismni yozasiz, uslubni tanlaysiz, prompt tayyor.\n\n<b>' + h(this.s.nom) + ' ' + this.s.belgi + ' yig\'ish:</b>\n• Do\'st chaqirish: +' + this.s.dost + '\n• Vazifalar bajarish\n\nBir marta olingan prompt sizniki, qayta ko\'rish bepul. ' + this.s.belgi + ' faqat shu bot ichida ishlaydi, pulga almashmaydi.', this.tarmoqlar().length ? [this.tarmoqlar()] : null);
             }
 
             // ===== Vazifalar =====
@@ -646,10 +705,12 @@ jobs:
                 await javob('Rahmat! ✅');
                 if (msg) await this.tg('deleteMessage', { chat_id: kim, message_id: msg.message_id }).catch(() => {});
                 const id = this.ol('keyin' + kim); this.qoy('keyin' + kim, null);
+                if (id === -1) return this.ismSora(kim);
                 if (id && this.pr(id)?.ochiq) return this.royxat(kim, id);
                 return this.yoz(kim, 'Kerakli bo\'limni tanlang 👇', null, this.menyu(kim));
               }
               if (a === 'o') return this.ol1(kim, n, javob, msg);
+              if (a === 'I') return this.ismOl(kim, Number(n), z, javob);
               if (a === 'k') {
                 const o = this.bir('UPDATE us SET token=token+?, kun=? WHERE id=? AND (kun IS NULL OR kun<>?) RETURNING token', this.s.kunlik, kun(), kim, kun());
                 return javob(o ? '+' + this.t(this.s.kunlik) + '\nJami: ' + this.t(o.token) + '\nErtaga yana keling!' : 'Bugungisini olgansiz. Ertaga keling!', true);
@@ -658,6 +719,7 @@ jobs:
               await javob();
               if (a === 'g') return msg?.photo ? this.varaqla(kim, n, msg).catch(e => { if (!/not modified/.test(e.message)) throw e; }) : this.royxat(kim, n);
               if (a === 'r') return this.royxat(kim);
+              if (a === 'j') return n && ISM.test(n) ? this.uslublar(kim, n) : this.ismSora(kim);
               if (a === 'd') return this.dost(kim);
               if (a === 'm') {
                 const r = this.q('SELECT pm.id, pm.nom FROM ol JOIN pm ON pm.id=ol.pr WHERE odam=? ORDER BY ol.rowid DESC LIMIT 40', kim);
@@ -884,7 +946,7 @@ jobs:
               if (a === 'Ac') {
                 const o = this.bir('SELECT COUNT(*) n, SUM(sovga) f, SUM(holat=1) d, SUM(vaqt>?) b, SUM(token) t FROM us', Date.now() - 864e5);
                 const r = this.q('SELECT nom, soni FROM pm ORDER BY soni DESC, id DESC LIMIT 10');
-                return this.yoz(kim, '📊 <b>Statistika</b>\n\nBotga kirgan: <b>' + o.n + '</b>\nOxirgi 24 soatda yangi: <b>' + (o.b || 0) + '</b>\nObunadan o\'tgan: <b>' + (o.f || 0) + '</b>\nDo\'st olib kelgan yangi obunachi: <b>' + (o.d || 0) + '</b>\nBugun tekshirilgan rasm: ' + this.nechta('rasm') + '/' + JAMI +
+                return this.yoz(kim, '📊 <b>Statistika</b>\n\nBotga kirgan: <b>' + o.n + '</b>\nOxirgi 24 soatda yangi: <b>' + (o.b || 0) + '</b>\nObunadan o\'tgan: <b>' + (o.f || 0) + '</b>\nDo\'st olib kelgan yangi obunachi: <b>' + (o.d || 0) + '</b>\nIsmga olingan prompt: <b>' + this.bir('SELECT COUNT(*) n FROM im').n + '</b>\nBugun tekshirilgan rasm: ' + this.nechta('rasm') + '/' + JAMI +
                   '\n\n<b>Eng ko\'p olingan:</b>\n' + (r.map((x, i) => (i + 1) + '. ' + h(x.nom) + ': ' + x.soni).join('\n') || 'Hali yo\'q'));
               }
               if (a === 'Ax') return this.sora(kim, { A: 'xab' }, '📣 Hammaga yuboriladigan matnni yozing. Avval sizga ko\'rsataman.');
