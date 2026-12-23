@@ -15,7 +15,7 @@ const RASM_MODELLAR = [
   { id: '@cf/black-forest-labs/flux-2-klein-4b', narx: 160 },
   { id: '@cf/black-forest-labs/flux-1-schnell', narx: 100 }];
 const GPT = '@cf/openai/gpt-oss-120b';                            // faktlarni tekshiradi, bepul limitdan ozgina oladi
-const KUNLIK = 10000;
+const KUNLIK = 10000, GPT_KUNLIK = 2500;                         // GPT shundan ko'p olmaydi, qolgani rasmga
 const USLUBLAR = {
   real: ['📷 Realistik', 'Photorealistic cinematic film still, 35mm lens, shallow depth of field, dramatic rim light, volumetric haze, deep contrast, ultra-detailed real textures.'],
   '3d': ['🧊 3D', 'Premium 3D render, oversized tactile objects, glossy and matte materials, bold saturated colors, soft studio lighting, crisp shadows, playful sense of scale.'],
@@ -186,7 +186,8 @@ export class Bot extends DurableObject {
       if (p.holat === 'kutmoqda' && this.muddat(p) <= hozir) {
         p.holat = 'tugadi';
         await this.tugma(p);
-        await this.xabar('⌛ Javob bo\'lmadi, bu post chiqarilmadi: ' + html(p.q.sarlavha));
+        // Vaqti belgilanmagan eski qoralama jim yopiladi, faqat 09:00/14:00/20:00 posti haqida yoziladi
+        if (p.slot) await this.xabar('⌛ Javob bo\'lmadi, bu post chiqarilmadi: ' + html(p.q.sarlavha));
         return this.tozalash();
       }
     }
@@ -657,7 +658,7 @@ export class Bot extends DurableObject {
     this.chiqdi(p);
     await this.saqla();
     await this.tugma(p);
-    await this.xabar('✅ Kanalga joylandi: ' + html(p.q.sarlavha));
+    await this.xabar('✅ Kanalga joylandi: ' + html(p.q.sarlavha) + (p.manba.tur === 'dayjest' ? '' : '\n\n𝕏 uchun qisqa matn, bosib nusxalang:\n<code>' + html(xMatn(p.q)) + '</code>'));
     return this.tozalash();
   }
 
@@ -710,12 +711,18 @@ export class Bot extends DurableObject {
   }
 
   // ===== Faktlar tekshiruvi: Gemini yozadi, GPT tekshiradi =====
+  // Limit avvalo rasmga: GPT o'z ulushidan oshsa yoki rasmga oz qolsa, o'rniga Gemini ishlaydi
+  gptBor() { const k = this.bugun(); return (k.gpt || 0) < GPT_KUNLIK && KUNLIK - k.neuron > RASM_MODELLAR[0].narx * 3; }
   async gpt(sorov, rol) {
+    if (!this.gptBor()) throw new Error('GPT ulushi tugadi, limit rasmga saqlanadi');
+    const kun = this.bugun(), taxmin = Math.ceil(sorov.length / 3 * 0.0318 + 6000 * 0.0682);
+    const hisob = n => { kun.neuron += n; kun.gpt = (kun.gpt || 0) + n; };
+    hisob(taxmin);                                               // javob uzilsa ham sarf hisobda qoladi
     const j = await this.env.AI.run(GPT, { messages: [
       { role: 'system', content: rol || 'You are a strict, precise fact-checker for a news channel. You read Uzbek and English fluently. Reply with JSON only.' },
       { role: 'user', content: sorov }], max_tokens: 6000, temperature: rol ? 0.6 : 0.2 });
     const u = j.usage || {};
-    this.bugun().neuron += Math.ceil((u.prompt_tokens || sorov.length / 3) * 0.0318 + (u.completion_tokens || 1500) * 0.0682);
+    if (u.completion_tokens) hisob(Math.ceil((u.prompt_tokens || sorov.length / 3) * 0.0318 + u.completion_tokens * 0.0682) - taxmin);
     let t = j.response || (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) ||
       (Array.isArray(j.output) ? j.output.filter(x => x.type === 'message').flatMap(x => x.content || []).map(c => c.text || '').join('') : '');
     if (t && typeof t === 'object') return t;
@@ -784,7 +791,7 @@ export class Bot extends DurableObject {
   }
 
   // Xatolar ro'yxatini qaytaradi ([] = toza)
-  async tekshir(q, manba, istak) {
+  async tekshir(q, manba, istak, gemini) {
     const sorov = 'Check the Uzbek POST against the SOURCE, claim by claim, including the headline. Report only real problems:\n' +
       '1. A claim that is not supported by the SOURCE or contradicts it.\n' +
       '2. Exaggeration or overgeneralization: the headline or a sentence says more than the SOURCE (for example "all models" when only one, "never" when only sometimes).\n' +
@@ -804,7 +811,7 @@ export class Bot extends DurableObject {
     let j;
     // Yozgan AI o'zini o'zi tekshirmaydi: GPT yozsa Gemini, Gemini yozsa GPT tekshiradi
     const navbat = [() => this.gpt(sorov), () => this.json(sorov, MATN_MODELLAR, [0])];
-    if (this.yozdi === 'GPT') navbat.reverse();
+    if (this.yozdi === 'GPT' || gemini || !this.gptBor()) navbat.reverse(); // qayta tekshiruvlar Gemini'da: limit rasmga qolsin
     try { j = await navbat[0](); } catch (e) {
       console.log('tekshiruvchi: ' + tozala(this.env, e));
       j = await navbat[1]();
@@ -837,8 +844,8 @@ export class Bot extends DurableObject {
     const yakun = q.yakun;
     for (let i = 0; i < 4; i++) {
       let t;
-      try { t = await this.tekshir(q, manba); } catch (e) { console.log('tekshir: ' + tozala(this.env, e)); break; }
-      const kod = manba.tur === 'dayjest' ? [] : kamchiliklar(q);
+      try { t = await this.tekshir(q, manba, '', i > 0); } catch (e) { console.log('tekshir: ' + tozala(this.env, e)); break; }
+      const kod = manba.tur === 'dayjest' ? [] : [...kamchiliklar(q), ...(manba.tur === 'mavzu' ? [] : begonaRaqam(q, manba.matn + ' ' + (asos || '')))];
       const oq = manba.tur === 'dayjest' ? null : await this.oquvchi(q).catch(e => { console.log('oquvchi: ' + tozala(this.env, e)); return null; });
       if (oq) { t.ball = Math.min(t.ball || 10, oq.ball); t.yaxshila = [...oq.k, ...t.yaxshila.slice(0, 1)]; }
       const ochko = t.ball - t.length * 3 - kod.length * 0.7;    // fakt xatosi 3, uslub kamchiligi 0,7 ball
@@ -1215,7 +1222,8 @@ export class Bot extends DurableObject {
   limit() {
     const k = this.bugun(), foiz = Math.max(0, Math.round(100 - k.neuron / KUNLIK * 100));
     return this.xabar('📉 <b>Bugungi limit</b>\n\n🎨 Rasm (Cloudflare): <b>' + foiz + '%</b> qoldi, taxminan <b>' + this.qolganRasm() + ' ta</b> sifatli rasm\n   Bugun yasaldi: ' + k.rasm +
-      '\n✍️ Matn (Gemini): bugun <b>' + k.gemini + ' ta</b> so\'rov ketdi\n\n🔄 05:00 da yangilanadi (rasm). Hisob taxminiy, Gemini o\'z qoldig\'ini botga aytmaydi.');
+      '\n🔍 Fakt tekshiruvi (GPT): limitning ' + Math.round((k.gpt || 0) / KUNLIK * 100) + '% ini oldi, ko\'pi bilan ' + GPT_KUNLIK / KUNLIK * 100 + '%' +
+      '\n✍️ Matn (Gemini): bugun <b>' + k.gemini + ' ta</b> so\'rov ketdi\n\n🔄 Rasm limiti har kuni 05:00 da yangilanadi, keyingisi: ' + (new Date(Date.now() + 5 * SOAT).getUTCHours() < 5 ? 'bugun' : 'ertaga') + ' 05:00. Hisob taxminiy, Gemini o\'z qoldig\'ini botga aytmaydi.');
   }
   yordam() {
     return this.xabar('👋 <b>Men doim shu yerdaman.</b>\n\n📋 /post: 3 ta yangilikdan birini tanlaysiz\n👀 /radar: boshqa kanallarda bor, bizda yo\'q yangiliklar\n' +
@@ -1260,8 +1268,9 @@ const QOIDA = 'Sen AI yangiliklarini oddiy odamlarga tushuntiradigan o\'zbek blo
   '2. Notanish nom chiqsa, darrov nimaligini ayt: "Voyager (yopiq sinov dasturi)", "Muse (Meta\'ning AI yordamchisi)".\n' +
   '3. Mavhum gap o\'rniga hayotiy misol: "samaradorlikni oshiradi" emas, "bir soatlik ishni besh daqiqada qiladi".\n' +
   '4. Avval nima bo\'lgani, keyin qanday ishlashi, keyin o\'quvchiga nima.\n' +
-  '5. Bir fikr faqat bir marta aytiladi.\n' +
-  '6. Faqat berilgan faktlar. Taxminni bo\'lgan ish qilma. Tasdiqlanmagan gapni kim aytganini yoz.\n' +
+  '5. Bir fikr faqat bir marta aytiladi. Xulosa yuqoridagi faktni takrorlamaydi.\n' +
+  '6. Faqat berilgan faktlar. Taxminni bo\'lgan ish qilma. Tasdiqlanmagan gapni kim aytganini yoz. Kompaniyaning o\'zi e\'lon qilgan bo\'lsa, "xabarlarga ko\'ra" dema. ' +
+  'Bir kishining fikri yoki maqolasi bo\'lsa, "mutaxassislar" emas, kimligini ayt. Odatiy sozlama bilan o\'zgartirsa bo\'ladiganini farqla.\n' +
   '7. Rasmiy va tarjima so\'zlari yo\'q: "taqdim etdi", "amalga oshirish", "evaziga", "infratuzilma", "hamkorlar", "ilg\'or yechim".\n' +
   '8. Sarlavha 4-9 so\'z, uni alohida o\'qigan odam ham nima bo\'lganini tushunsin. Boshida mavzuga mos BITTA emoji, boshqa joyda emoji yo\'q.\n' +
   '9. 2-4 ta eng muhim so\'zni **qalin** qil. Havola, heshteg, manba nomi yozma. Jami 300-650 belgi.\n' +
@@ -1292,6 +1301,21 @@ const JSON_SHAKL = 'Faqat shunday JSON qaytar: {"tushuntirish":"...", "sarlavha"
   '"xulosa":"o\'quvchiga nima: siz nima qila olasiz yoki qila olmaysiz, 1 gap", "rasm":"short English image prompt, concrete scene, no text"}';
 
 // Ko'p uchraydigan kamchiliklarni kod o'zi topadi: AI ko'zidan qochsa ham, muharrirga aniq aytiladi
+// Postdagi raqam manbada bo'lmasa, xato bo'lishi mumkin
+function begonaRaqam(q, manba) {
+  const ol = t => (t.replace(/(\d)[ \u00a0\u202f,.](?=\d{3}(?!\d))/g, '$1').replace(/(\d),(\d)/g, '$1.$2').match(/\d+(?:\.\d+)?/g) || []);
+  const bor = new Set(ol(manba).flatMap(x => [x, String(Number(x))])), post = [q.sarlavha, q.kirish, q.asosiy, ...royxat(q.faktlar), q.xulosa].map(mtn).join(' \n ');
+  return [...new Set(ol(post))].filter(x => x.length > 1 && !bor.has(x) && !bor.has(String(Number(x)))).slice(0, 2).map(x => 'Raqam manbada topilmadi: ' + x + '. Manbaga qarab to\'g\'rila yoki olib tashla.');
+}
+// X (Twitter) uchun 280 belgigacha matn: emoji 2 ta, havola 23 ta belgi hisoblanadi
+function xMatn(q) {
+  const toza = t => mtn(t).replace(/\*\*/g, '').trim(), oxir = '\n\nBatafsil: ' + 't.me/suniy_intellekt7';
+  const uz = t => [...t].reduce((n, c) => n + (c.codePointAt(0) > 0x10ff && !/[‘’“”–—…]/.test(c) ? 2 : 1), 0), joy = 280 - 12 - 23 - 5;
+  let t = toza(q.sarlavha);
+  if (uz(t) > joy) t = [...t].slice(0, 200).join('').replace(/\s+\S*$/, '') + '…';
+  for (const g of [q.kirish, q.asosiy, ...royxat(q.faktlar)].map(toza).filter(Boolean)) if (uz(t + '\n\n' + g) <= joy) t += '\n\n' + g;
+  return t + oxir;
+}
 function kamchiliklar(q) {
   const k = [], s = mtn(q.sarlavha), f = royxat(q.faktlar), xul = mtn(q.xulosa), qism = [s, mtn(q.kirish), mtn(q.asosiy), ...f, xul].filter(Boolean), hammasi = qism.join(' ');
   const qisqa = t => '"' + t.replace(/\*\*/g, '').slice(0, 60) + '"';
@@ -1515,7 +1539,7 @@ function tozala(env, e) {
 function tushuntir(env, e) {
   const s = tozala(env, e);
   const bor = [
-    [/neurons|daily free allocation|4006/i, 'Bugungi bepul rasm limiti tugadi. Ertalab 05:00 da yangilanadi. Hozircha rasmni Gemini ilovasida yasab yuborishingiz mumkin.'],
+    [/neurons|daily free allocation|4006/i, 'Bepul rasm limiti tugadi. Keyingi 05:00 da yangilanadi. Hozircha rasmni Gemini ilovasida yasab yuborishingiz mumkin.'],
     [/Gemini (503|500|502|504)|high demand|overloaded/i, 'Gemini hozir band. Bir necha daqiqadan keyin qayta urinib ko\'ring.'],
     [/Gemini 429/i, 'Gemini\'ning bepul limiti tugadi. Biroz kutib yoki ertaga qayta urinib ko\'ring.'],
     [/Gemini 40[013]/i, 'Gemini kaliti ishlamayapti. AI Studio\'da yangi kalit olib, GitHub\'dagi GEMINI_KEY ni almashtiring va Actions\'da botni qayta ishga tushiring.'],
