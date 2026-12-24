@@ -1,0 +1,318 @@
+name: izoh-bot
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/izoh.yml]
+concurrency: izoh-bot
+jobs:
+  joylash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CF_DEPLOY }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ID }}
+      IZOH_TOKEN: ${{ secrets.IZOH_TOKEN }}
+      ASOSIY: ${{ secrets.BOT_TOKEN }}
+      PROMPT_T: ${{ secrets.PROMPT_TOKEN }}
+      ADMIN_ID: ${{ secrets.ADMIN_ID }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tayyorlash
+        run: |
+          cat > izoh.js <<'KOD'
+          import { DurableObject } from 'cloudflare:workers';
+          const KANAL = 'suniy_intellekt7';
+          const RANG = { danger: '🔴 Qizil', success: '🟢 Yashil', primary: '🔵 Ko\'k', '': '⚪️ Oddiy' };
+          const BOSH_MATN = 'Bizni boshqa joyda ham kuzating!\nRasm uchun tayyor promptlar esa botimizda.';
+          const BOSH = {
+            matn: BOSH_MATN, belgi: [{ type: 'bold', offset: 0, length: 32 }], ishla: true, kor: [], xatoVaqt: 0, holat: null,
+            t: [
+              { id: 1, n: '📸 Instagram', u: 'https://www.instagram.com/suniy_intellekt7', r: 'danger', w: false },
+              { id: 2, n: '✖️ X', u: 'https://x.com/suniyintellekt7', r: 'danger', w: false },
+              { id: 3, n: '🎨 Bepul promptlar', u: 'https://t.me/Prompt_rbot', r: 'success', w: true },
+              { id: 4, n: '⚡️ Kanalga boost berish', u: 'https://t.me/boost/' + KANAL, r: 'primary', w: true }
+            ]
+          };
+          const h = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const hash = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t.trim())))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+          export default {
+            async fetch(req, env) {
+              if (req.method !== 'POST') return new Response('ishlayapti');
+              if (req.headers.get('x-telegram-bot-api-secret-token') !== await hash(env.IZOH_TOKEN)) return new Response('yoq', { status: 403 });
+              try { await env.IZOH.get(env.IZOH.idFromName('bosh')).qabul(await req.json()); } catch (e) { console.log('xato: ' + (e && e.message)); }
+              return new Response('ok');
+            }
+          };
+
+          // Tugmalar qatori: keng tugma bitta qatorda, oddiylari ikkitadan. daraja: 0 hammasi, 1 maxsus belgisiz, 2 rangsiz ham
+          export function qatorlar(t, daraja = 0) {
+            const q = [];
+            let ochiq = false;
+            for (const x of t) {
+              const b = { text: x.n, url: x.u };
+              if (x.r && daraja < 2) b.style = x.r;
+              if (x.e && daraja < 1) b.icon_custom_emoji_id = x.e;
+              if (x.w || !ochiq) q.push([b]); else q[q.length - 1].push(b);
+              ochiq = !x.w && !ochiq;
+            }
+            return q;
+          }
+          export function havola(x) {
+            x = String(x).trim();
+            if (/^@[a-z]\w{3,}$/i.test(x)) return 'https://t.me/' + x.slice(1);
+            if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(x)) x = 'https://' + x;
+            try { const u = new URL(x); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !/\s/.test(x) ? x : ''; } catch (e) { return ''; }
+          }
+
+          export class Izoh extends DurableObject {
+            constructor(ctx, env) {
+              super(ctx, env);
+              ctx.blockConcurrencyWhile(async () => { this.s = { ...structuredClone(BOSH), ...(await ctx.storage.get('s') || {}) }; });
+            }
+            saqla() { return this.ctx.storage.put('s', this.s); }
+            get ega() { return Number(this.env.ADMIN_ID); }
+
+            async tg(usul, b) {
+              for (let i = 0; ; i++) {
+                let j;
+                try {
+                  const r = await fetch('https://api.telegram.org/bot' + this.env.IZOH_TOKEN.trim() + '/' + usul, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b), signal: AbortSignal.timeout(20000) });
+                  j = await r.json();
+                } catch (e) {
+                  // Javob kelmadi: xabar ketgan bo'lishi mumkin, izoh ikki marta chiqmasin deb qayta yubormaydi
+                  throw new Error('Telegram javob bermadi');
+                }
+                if (j.ok) return j.result;
+                const kut = j.parameters && j.parameters.retry_after;
+                if (i < 2 && (kut ? kut <= 15 : j.error_code >= 500)) { await new Promise(r => setTimeout(r, (kut || 1) * 1000)); continue; }
+                throw new Error(String(j.description || 'xato').replaceAll(this.env.IZOH_TOKEN.trim(), '***'));
+              }
+            }
+            yoz(matn, tugma) {
+              return this.tg('sendMessage', { chat_id: this.ega, text: matn, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(tugma ? { reply_markup: { inline_keyboard: tugma } } : {}) });
+            }
+            // Izohni yuboradi. Telegram maxsus belgi yoki rangni rad etsa, ularsiz yuboradi: izohsiz qolgandan ko'ra yaxshi
+            async izoh(chat, javob, s = this.s) {
+              let xato;
+              for (let d = 0; d < 3; d++) {
+                try {
+                  const m = await this.tg('sendMessage', { chat_id: chat, text: s.matn, entities: s.belgi, link_preview_options: { is_disabled: true }, disable_notification: true,
+                    ...(javob ? { reply_parameters: { message_id: javob } } : {}), ...(s.t.length ? { reply_markup: { inline_keyboard: qatorlar(s.t, d) } } : {}) });
+                  return { m, d };
+                } catch (e) {
+                  xato = e;
+                  if (!/button|emoji|style|icon|document|premium/i.test(e.message) || /url/i.test(e.message)) break;
+                }
+              }
+              throw xato;
+            }
+
+            async qabul(u) {
+              if (u.my_chat_member) return this.qoshildi(u.my_chat_member);
+              if (u.callback_query) return this.bosildi(u.callback_query);
+              const m = u.message;
+              if (!m) return;
+              if (m.is_automatic_forward) return this.post(m);
+              if (m.chat.type !== 'private') return;
+              if (m.from.id !== this.ega) {
+                return this.tg('sendMessage', { chat_id: m.chat.id, text: 'Bu bot @' + KANAL + ' kanali uchun ishlaydi.', reply_markup: { inline_keyboard: [[{ text: '📣 Kanalga o\'tish', url: 'https://t.me/' + KANAL }]] } });
+              }
+              return this.xabar(m);
+            }
+
+            // Kanal posti guruhga tushdi: tagiga birinchi izoh
+            async post(m) {
+              const k = m.sender_chat || {};
+              if (String(k.username || '').toLowerCase() !== KANAL || !this.s.ishla) return;
+              const kalit = m.chat.id + ':' + (m.media_group_id || m.message_id);        // albomda bir nechta rasm bo'lsa ham izoh bitta
+              if (this.s.kor.includes(kalit)) return;
+              this.s.kor = [...this.s.kor, kalit].slice(-60);
+              await this.saqla();
+              try { await this.izoh(m.chat.id, m.message_id); } catch (e) {
+                console.log('izoh: ' + e.message);
+                if (Date.now() - this.s.xatoVaqt < 3600000) return;                        // egasini soatiga bir martadan ko'p bezovta qilmaydi
+                this.s.xatoVaqt = Date.now();
+                await this.saqla();
+                await this.yoz('⚠️ Yangi post tagiga izoh yozolmadim.\n\n' + (/rights|administrator|restricted|kicked|not a member|CHAT_WRITE/i.test(e.message) ? 'Meni izohlar guruhiga <b>admin</b> qiling.'
+                  : /url/i.test(e.message) ? 'Tugmalardan birining havolasi noto\'g\'ri. Tugmalar bo\'limida tekshiring.' : 'Keyingi postda yana urinaman.') + '\n\n<i>' + h(e.message) + '</i>').catch(() => {});
+              }
+            }
+
+            // Kanalga guruh ulanganmi va bot unda adminmi
+            async tekshir() {
+              let k;
+              try { k = await this.tg('getChat', { chat_id: '@' + KANAL }); } catch (e) { return '⚠️ Kanalni tekshirib bo\'lmadi: ' + h(e.message); }
+              if (!k.linked_chat_id) return '❌ Kanalga izohlar guruhi ulanmagan.\nKanal sozlamalari → <b>Muhokama</b> → guruh yarating. Keyin meni o\'sha guruhga admin qiling.';
+              try {
+                const a = await this.tg('getChatMember', { chat_id: k.linked_chat_id, user_id: Number(this.env.IZOH_TOKEN.trim().split(':')[0]) });
+                if (a.status === 'administrator') return '✅ Izohlar guruhida adminman. Yangi post chiqsa, tagiga izoh yozaman.';
+                if (a.status === 'member') return '⚠️ Izohlar guruhidaman, lekin admin emasman. Meni <b>admin</b> qiling.';
+              } catch (e) { /* guruhda yo'q */ }
+              return '❌ Kanalning izohlar guruhi bor, lekin men unda yo\'qman. Meni o\'sha guruhga qo\'shib, <b>admin</b> qiling.';
+            }
+            async qoshildi(x) {
+              if (x.chat.type !== 'supergroup' && x.chat.type !== 'group') return;
+              if (!x.from || x.from.id !== this.ega) return;
+              const y = x.new_chat_member.status;
+              if (y === 'administrator' || y === 'member') await this.yoz(await this.tekshir()).catch(() => {});
+            }
+
+            // ===== Boshqaruv =====
+            async bosh() {
+              return this.yoz('💬 <b>Birinchi izoh boti</b>\n\n' + (this.s.ishla ? await this.tekshir() : '⏸ Hozir to\'xtatilgan, izoh yozmayman.'), [
+                [{ text: '👁 Izohni ko\'rish', callback_data: 'k' }],
+                [{ text: '✏️ Izoh matni', callback_data: 'm' }, { text: '🔘 Tugmalar', callback_data: 't' }],
+                [{ text: this.s.ishla ? '⏸ To\'xtatish' : '▶️ Yoqish', callback_data: 'i' }]]);
+            }
+            royxat() {
+              return this.yoz('🔘 <b>Tugmalar</b>\n\nO\'zgartirish uchun bosing.', [
+                ...this.s.t.map(x => [{ text: x.n, callback_data: 'b' + x.id, ...(x.r ? { style: x.r } : {}) }]),
+                [{ text: '➕ Tugma qo\'shish', callback_data: '+' }], [{ text: '⬅️ Orqaga', callback_data: 'o' }]]);
+            }
+            bitta(x) {
+              const i = this.s.t.indexOf(x), d = String(x.id);
+              return this.yoz('<b>' + h(x.n) + '</b>\n' + h(x.u) + '\n\nRang: ' + RANG[x.r || ''] + '\nKengligi: ' + (x.w ? 'butun qator' : 'yarim qator') + (x.e ? '\nMaxsus belgi: bor' : ''), [
+                [{ text: '✏️ Nomi', callback_data: 'n' + d }, { text: '🔗 Havolasi', callback_data: 'u' + d }],
+                Object.keys(RANG).map(r => ({ text: RANG[r].split(' ')[0] + ((x.r || '') === r ? ' ✓' : ''), callback_data: 'r' + d + ':' + r })),
+                [{ text: x.w ? '↔️ Yarim qator qilish' : '↔️ Butun qator qilish', callback_data: 'w' + d }],
+                [...(i > 0 ? [{ text: '⬆️ Yuqoriga', callback_data: '<' + d }] : []), ...(i < this.s.t.length - 1 ? [{ text: '⬇️ Pastga', callback_data: '>' + d }] : [])],
+                [{ text: '🗑 O\'chirish', callback_data: 'x' + d }], [{ text: '⬅️ Tugmalar', callback_data: 't' }]].filter(q => q.length));
+            }
+            async korsat() {
+              try {
+                const { d } = await this.izoh(this.ega);
+                if (d > 0) await this.yoz(d === 1 ? 'Maxsus belgi chiqmadi: Telegram buni bot egasida Premium bo\'lsagina ko\'rsatadi. Izoh ularsiz yuboriladi.' : 'Telegram ranglarni qabul qilmadi. Izoh rangsiz yuboriladi.');
+                return true;
+              } catch (e) { await this.yoz('⚠️ Bunday izohni Telegram qabul qilmadi: <i>' + h(e.message) + '</i>'); return false; }
+            }
+            // O'zgarishni avval egasiga yuborib sinaydi. Telegram qabul qilmasa, eskisi qoladi
+            async almashtir(fn) {
+              const eski = structuredClone(this.s);
+              fn(this.s);
+              if (!await this.korsat()) { this.s = { ...eski, kor: this.s.kor }; await this.saqla(); await this.yoz('Eski holatiga qaytardim.'); return false; }
+              this.s.holat = null;
+              await this.saqla();
+              return true;
+            }
+            async sora(holat, matn) { this.s.holat = holat; await this.saqla(); return this.yoz(matn, [[{ text: '❌ Bekor qilish', callback_data: 'o' }]]); }
+
+            async bosildi(q) {
+              await this.tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+              if (q.from.id !== this.ega) return;
+              const a = q.data[0], [d, r] = q.data.slice(1).split(':'), x = this.s.t.find(y => y.id === Number(d));
+              if (this.s.holat) { this.s.holat = null; await this.saqla(); }
+              if (a === 'o') return this.bosh();
+              if (a === 'k') return this.korsat();
+              if (a === 't') return this.royxat();
+              if (a === 'i') { this.s.ishla = !this.s.ishla; await this.saqla(); return this.bosh(); }
+              if (a === 'm') return this.sora({ n: 'matn' }, 'Izohning yangi matnini yuboring. Qalin yoki qiya yozuv ham saqlanadi.\n\nHozirgisi:\n<code>' + h(this.s.matn) + '</code>');
+              if (a === '+') {
+                if (this.s.t.length >= 12) return this.yoz('12 tadan ko\'p tugma qo\'yib bo\'lmaydi.');
+                return this.sora({ n: 'yangi' }, 'Yangi tugmaning <b>nomini</b> yuboring. Masalan: 📢 Reklama uchun joy');
+              }
+              if (!x) return this.royxat();
+              if (a === 'b') return this.bitta(x);
+              if (a === 'n') return this.sora({ n: 'nom', id: x.id }, '«' + h(x.n) + '» uchun yangi nom yuboring. Emoji ham qo\'shsangiz bo\'ladi.');
+              if (a === 'u') return this.sora({ n: 'url', id: x.id }, '«' + h(x.n) + '» uchun yangi havola yuboring.\n\nHozirgisi: ' + h(x.u));
+              if (a === 'r' && r in RANG) x.r = r;
+              else if (a === 'w') x.w = !x.w;
+              else if (a === '<' || a === '>') {
+                const i = this.s.t.indexOf(x), j = i + (a === '<' ? -1 : 1);
+                if (this.s.t[j]) [this.s.t[i], this.s.t[j]] = [this.s.t[j], this.s.t[i]];
+              } else if (a === 'x') return this.yoz('«' + h(x.n) + '» tugmasi o\'chirilsinmi?', [[{ text: '🗑 Ha, o\'chir', callback_data: 'X' + x.id }, { text: 'Yo\'q', callback_data: 'b' + x.id }]]);
+              else if (a === 'X') { this.s.t = this.s.t.filter(y => y !== x); await this.saqla(); return this.royxat(); }
+              else return;
+              await this.saqla();
+              return this.bitta(x);
+            }
+
+            async xabar(m) {
+              const H = this.s.holat, matn = (m.text || '').trim();
+              if (/^\/(start|admin)\b/.test(matn)) { this.s.holat = null; await this.saqla(); return this.bosh(); }
+              if (!H) return this.bosh();
+              if (!matn) return this.yoz('Oddiy matn yuboring.');
+              if (H.n === 'matn') {
+                if (matn.length > 1000) return this.yoz('Matn juda uzun, 1000 belgidan qisqa bo\'lsin.');
+                // Matn boshidagi bo'sh joy olib tashlansa, qalin yozuv o'rni ham shunga siljiydi
+                const sil = m.text.length - m.text.trimStart().length;
+                const b = (m.entities || []).filter(e => e.offset >= sil && e.offset + e.length <= sil + matn.length).map(({ type, offset, length, url, custom_emoji_id }) => ({ type, offset: offset - sil, length, ...(url ? { url } : {}), ...(custom_emoji_id ? { custom_emoji_id } : {}) }));
+                if (await this.almashtir(s => { s.matn = matn; s.belgi = b; })) await this.yoz('✅ Saqlandi. Keyingi postlar tagida shunday chiqadi.');
+                return;
+              }
+              const x = this.s.t.find(y => y.id === H.id);
+              if (H.n === 'yangi' || H.n === 'nom') {
+                // Maxsus (premium) emoji yuborilsa, u tugma belgisi bo'ladi
+                const e = (m.entities || []).find(y => y.type === 'custom_emoji');
+                const n = (e ? m.text.slice(0, e.offset) + m.text.slice(e.offset + e.length) : m.text).replace(/\s+/g, ' ').trim();
+                if (!n || n.length > 40) return this.yoz('Nom 1-40 belgi bo\'lsin.');
+                if (H.n === 'yangi') return this.sora({ n: 'yangiUrl', nom: n, e: e && e.custom_emoji_id }, 'Endi <b>havolasini</b> yuboring. Masalan: https://... yoki @nom');
+                if (x && await this.almashtir(() => { x.n = n; x.e = e && e.custom_emoji_id; })) await this.bitta(x);
+                return;
+              }
+              const u = havola(matn);
+              if (!u) return this.yoz('Bu havolaga o\'xshamaydi. Masalan: https://instagram.com/nom yoki @nom');
+              if (H.n === 'yangiUrl') {
+                const y = { id: Math.max(0, ...this.s.t.map(z => z.id)) + 1, n: H.nom, u, r: '', w: true, ...(H.e ? { e: H.e } : {}) };
+                if (await this.almashtir(s => { s.t.push(y); })) await this.bitta(y);
+                return;
+              }
+              if (x && await this.almashtir(() => { x.u = u; })) await this.bitta(x);
+            }
+          }
+          KOD
+          cat > tayyorla.mjs <<'JS'
+          import fs from 'fs';
+          const e = process.env;
+          for (const [k, n] of [['CLOUDFLARE_API_TOKEN', 'CF_DEPLOY'], ['CLOUDFLARE_ACCOUNT_ID', 'CF_ID'], ['IZOH_TOKEN', 'IZOH_TOKEN'], ['ADMIN_ID', 'ADMIN_ID']])
+            if (!(e[k] || '').trim()) { console.error('XATO: secret yoq: ' + n); process.exit(1); }
+          if ([e.ASOSIY, e.PROMPT_T].some(x => (x || '').trim() === e.IZOH_TOKEN.trim())) { console.error('XATO: IZOH_TOKEN ga eski botning tokeni qoyilgan. Yangi bot tokeni kerak'); process.exit(1); }
+          const id = e.CLOUDFLARE_ACCOUNT_ID.trim();
+          const j = await (await fetch('https://api.cloudflare.com/client/v4/accounts/' + id + '/workers/subdomain',
+            { headers: { authorization: 'Bearer ' + e.CLOUDFLARE_API_TOKEN.trim() } })).json();
+          if (!(j.result && j.result.subdomain)) { console.error('XATO: Cloudflare: ' + JSON.stringify(j.errors)); process.exit(1); }
+          fs.writeFileSync('/tmp/manzil', 'https://ai-izoh-bot.' + j.result.subdomain + '.workers.dev/');
+          fs.writeFileSync('/tmp/kalitlar.json', JSON.stringify({ IZOH_TOKEN: e.IZOH_TOKEN.trim(), ADMIN_ID: e.ADMIN_ID.trim() }));
+          const c = { name: 'ai-izoh-bot', main: 'izoh.js', compatibility_date: '2026-12-01', workers_dev: true,
+            observability: { enabled: true }, durable_objects: { bindings: [{ name: 'IZOH', class_name: 'Izoh' }] } };
+          fs.writeFileSync('yangi.json', JSON.stringify({ ...c, exports: { Izoh: { type: 'durable-object', storage: 'sqlite' } } }));
+          fs.writeFileSync('eski.json', JSON.stringify({ ...c, migrations: [{ tag: 'v1', new_sqlite_classes: ['Izoh'] }] }));
+          JS
+          node tayyorla.mjs
+      - name: Cloudflare ga joylash
+        run: |
+          export CLOUDFLARE_API_TOKEN="$(printf %s "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf %s "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          K=yangi.json
+          npx --yes wrangler@4 deploy -c $K || { K=eski.json; npx --yes wrangler@4 deploy -c $K; }
+          npx --yes wrangler@4 secret bulk /tmp/kalitlar.json -c $K
+      - name: Telegramga ulash
+        run: |
+          cat > ula.mjs <<'JS'
+          import fs from 'fs';
+          import { createHash } from 'crypto';
+          const t = process.env.IZOH_TOKEN.trim(), chat = process.env.ADMIN_ID.trim(), kanal = '@suniy_intellekt7';
+          const tg = async (m, b) => (await fetch('https://api.telegram.org/bot' + t + '/' + m,
+            { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+          const shart = async (m, b) => { const j = await tg(m, b); if (!j.ok) { console.error('XATO: Telegram ' + m + ': ' + j.description); process.exit(1); } return j.result; };
+          const manzil = fs.readFileSync('/tmp/manzil', 'utf8');
+          let tayyor = false;
+          for (let i = 0; i < 24 && !tayyor; i++) {
+            try { tayyor = (await fetch(manzil)).ok; } catch {}
+            if (!tayyor) await new Promise(r => setTimeout(r, 5000));
+          }
+          if (!tayyor) { console.error('XATO: bot manzili ochilmadi'); process.exit(1); }
+          const men = await shart('getMe', {});
+          await shart('setWebhook', { url: manzil, secret_token: createHash('sha256').update(t).digest('hex'),
+            allowed_updates: ['message', 'callback_query', 'my_chat_member'], max_connections: 1 });
+          await shart('setMyCommands', { commands: [{ command: 'start', description: 'Boshlash' }] });
+          await tg('deleteMyCommands', { scope: { type: 'chat', chat_id: Number(chat) } });
+          const k = await tg('getChat', { chat_id: kanal });
+          const s = await tg('sendMessage', { chat_id: chat, text: '🚀 Izoh bot ishlayapti!\n\n' + (k.ok && k.result.linked_chat_id ? 'Endi meni kanalning izohlar guruhiga qoʻshib, admin qiling.' : 'Kanalga izohlar guruhi ulanmagan. Kanal sozlamalari → Muhokama → guruh yarating, keyin meni oʻsha guruhga admin qiling.') + '\n\nSozlash: /start' });
+          if (!s.ok) console.log('ESLATMA: yangi botga kirib START bosing: @' + men.username);
+          console.log('TAYYOR @' + men.username);
+          JS
+          node ula.mjs
