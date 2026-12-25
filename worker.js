@@ -739,7 +739,8 @@ export class Bot extends DurableObject {
   async chiqar(p) {
     p.holat = 'chiqmoqda';                                       // qayta ishga tushsa ham ikki marta chiqmaydi
     await this.saqla();
-    try { await this.yubor(KANAL, p); } catch (e) {
+    let xabar = 0;
+    try { xabar = Number(((await this.yubor(KANAL, p)) || {}).message_id) || 0; } catch (e) {
       if (!/^Telegram: /.test(e.message)) return this.noaniq(p); // javob kelmadi: post chiqqan bo'lishi ham mumkin
       p.holat = 'kutmoqda'; p.slot = 0; p.bor = Date.now();
       await this.tugma(p, this.tanlov(p));
@@ -748,8 +749,28 @@ export class Bot extends DurableObject {
     this.chiqdi(p);
     await this.saqla();
     await this.tugma(p);
-    await this.xabar('✅ Kanalga joylandi: ' + html(p.q.sarlavha) + (p.manba.tur === 'dayjest' ? '' : '\n\n𝕏 uchun qisqa matn, bosib nusxalang:\n<code>' + html(xMatn(p.q)) + '</code>'));
+await this.xabar('✅ Kanalga joylandi: ' + html(p.q.sarlavha));
+    if (p.manba.tur !== 'dayjest') await this.xUchun(p.q, xabar).catch(e => console.log('X matni: ' + tozala(this.env, e)));
     return this.tozalash();
+  }
+
+  // X uchun matn: qiziqtiradi, lekin hammasini aytib qo'ymaydi, davomi aynan shu postda
+  async xUchun(q, xabar) {
+    let t = '';
+    try {
+      const j = await this.json('X (Twitter) uchun qisqa matn yoz. Maqsad: o\'qigan odam davomini bilish uchun Telegramdagi postni ochsin.\n\nQOIDALAR:\n' +
+        '- Tuzilishi 3 qator, orasida bo\'sh qator: 1) mavzuga mos bitta emoji va eng qiziq fakt, 4-10 so\'z; 2) nima bo\'lgani, 1-2 qisqa gap, oddiy o\'zbekcha; ' +
+        '3) postda javobi BOR, lekin bu yerda aytilmagan narsaga qiziqtiradigan bitta gap yoki savol.\n' +
+        '- 3-qatordagi savolning javobi pastdagi POSTda aniq yozilgan bo\'lsin. Postda yo\'q narsani va\'da qilma.\n' +
+        '- Faqat postdagi faktlar va raqamlar. Reja yoki taxminni bo\'lgan ish qilma. "Shok", "ishonmaysiz" kabi arzon gaplar yo\'q.\n' +
+        '- Jami 130-210 belgi. Havola, heshteg, @ va "batafsil" so\'zini yozma, ularni o\'zim qo\'shaman.\n' +
+        'Ikki xil variant ber, eng zo\'ri birinchi. Faqat JSON: {"variantlar":["",""]}\n\nPOST:\n' +
+        [q.sarlavha, q.kirish, q.asosiy, ...royxat(q.faktlar).map(f => '• ' + f), q.xulosa].map(mtn).join('\n'), MATN_MODELLAR, [0], 40000);
+      t = royxat(j.variantlar).map(x => xYaroqli(x, q)).find(Boolean) || '';
+    } catch (e) { console.log('X matni: ' + tozala(this.env, e)); }
+    const matn = t ? t + xOxir(xabar) : xMatn(q, xabar), havola = 'https://x.com/intent/post?text=' + encodeURIComponent(matn);
+    // <pre>: nusxa olganda qatorlar saqlanadi
+    return this.xabar('𝕏 uchun matn, bosib nusxalang:\n<pre>' + html(matn) + '</pre>', havola.length < 2000 ? [[{ text: '𝕏 da ochish', url: havola }]] : undefined);
   }
 
   chiqdi(p) {
@@ -1459,13 +1480,24 @@ function begonaRaqam(q, manba) {
   return [...new Set(ol(post))].filter(x => x.length > 1 && !bor.has(x) && !bor.has(String(Number(x)))).slice(0, 2).map(x => 'Raqam manbada topilmadi: ' + x + '. Manbaga qarab to\'g\'rila yoki olib tashla.');
 }
 // X (Twitter) uchun 280 belgigacha matn: emoji 2 ta, havola 23 ta belgi hisoblanadi
-function xMatn(q) {
-  const toza = t => mtn(t).replace(/\*\*/g, '').trim(), oxir = '\n\nBatafsil: ' + 't.me/suniy_intellekt7';
-  const uz = t => [...t].reduce((n, c) => n + (c.codePointAt(0) > 0x10ff && !/[‘’“”–—…]/.test(c) ? 2 : 1), 0), joy = 280 - 12 - 23 - 5;
+const X_JOY = 280 - 12 - 23 - 5;
+const xUzun = t => [...t].reduce((n, c) => n + (c.codePointAt(0) > 0x10ff && !/[‘’“”–—…]/.test(c) ? 2 : 1), 0);
+// xabar: kanaldagi postning raqami. Bo'lmasa, kanal havolasi qoladi
+const xOxir = xabar => '\n\nBatafsil: t.me/suniy_intellekt7' + (xabar ? '/' + xabar : '');
+// AI yozolmagan payt uchun zaxira matn
+function xMatn(q, xabar) {
+  const toza = t => mtn(t).replace(/\*\*/g, '').trim(), dav = '\n\nDavomi kanalda 👇', joy = X_JOY - xUzun(dav);
   let t = toza(q.sarlavha);
-  if (uz(t) > joy) t = [...t].slice(0, 200).join('').replace(/\s+\S*$/, '') + '…';
-  for (const g of [q.kirish, q.asosiy, ...royxat(q.faktlar)].map(toza).filter(Boolean)) if (uz(t + '\n\n' + g) <= joy) t += '\n\n' + g;
-  return t + oxir;
+  if (xUzun(t) > joy) t = [...t].slice(0, 180).join('').replace(/\s+\S*$/, '') + '…';
+  if (toza(q.kirish) && xUzun(t + '\n\n' + toza(q.kirish)) <= joy) t += '\n\n' + toza(q.kirish);
+  return t + dav + xOxir(xabar);
+}
+// AI yozgan X matni yaroqlimi: sig'adi, havolasiz, postda yo'q raqam qo'shilmagan
+function xYaroqli(x, q) {
+  const t = mtn(x).replace(/\*\*/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const post = [q.sarlavha, q.kirish, q.asosiy, ...royxat(q.faktlar), q.xulosa].map(mtn).join(' \n ');
+  if (t.length < 60 || xUzun(t) > X_JOY || /https?:|t\.me|www\.|(^|\s)[@#]\S|batafsil|shok|aql bovar|ishonmaysiz/i.test(t)) return '';
+  return begonaRaqam({ sarlavha: t, kirish: '', asosiy: '', faktlar: [], xulosa: '' }, post).length ? '' : t;
 }
 function kamchiliklar(q) {
   const k = [], s = mtn(q.sarlavha), f = royxat(q.faktlar), xul = mtn(q.xulosa), qism = [s, mtn(q.kirish), mtn(q.asosiy), ...f, xul].filter(Boolean), hammasi = qism.join(' ');
