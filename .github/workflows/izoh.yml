@@ -75,6 +75,8 @@ jobs:
             }
             saqla() { return this.ctx.storage.put('s', this.s); }
             get ega() { return Number(this.env.ADMIN_ID); }
+            // Asosiy egasi (ADMIN_ID) yoki u botning o'zida qo'shgan ikkinchi admin
+            admin(id) { return id === this.ega || (!!this.s.adm && id === this.s.adm); }
 
             async tg(usul, b) {
               for (let i = 0; ; i++) {
@@ -92,8 +94,8 @@ jobs:
                 throw new Error(String(j.description || 'xato').replaceAll(this.env.IZOH_TOKEN.trim(), '***'));
               }
             }
-            yoz(matn, tugma) {
-              return this.tg('sendMessage', { chat_id: this.ega, text: matn, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(tugma ? { reply_markup: { inline_keyboard: tugma } } : {}) });
+            yoz(matn, tugma, kimga = this.kim || this.ega) {
+              return this.tg('sendMessage', { chat_id: kimga, text: matn, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...(tugma ? { reply_markup: { inline_keyboard: tugma } } : {}) });
             }
             // Izohni yuboradi. Telegram maxsus belgi yoki rangni rad etsa, ularsiz yuboradi: izohsiz qolgandan ko'ra yaxshi
             async izoh(chat, javob, s = this.s) {
@@ -118,9 +120,10 @@ jobs:
               if (!m) return;
               if (m.is_automatic_forward) return this.post(m);
               if (m.chat.type !== 'private') return;
-              if (m.from.id !== this.ega) {
+              if (!this.admin(m.from.id)) {
                 return this.tg('sendMessage', { chat_id: m.chat.id, text: 'Bu bot @' + KANAL + ' kanali uchun ishlaydi.', reply_markup: { inline_keyboard: [[{ text: '📣 Kanalga o\'tish', url: 'https://t.me/' + KANAL }]] } });
               }
+              this.kim = m.from.id;
               return this.xabar(m);
             }
 
@@ -137,8 +140,8 @@ jobs:
                 if (Date.now() - this.s.xatoVaqt < 3600000) return;                        // egasini soatiga bir martadan ko'p bezovta qilmaydi
                 this.s.xatoVaqt = Date.now();
                 await this.saqla();
-                await this.yoz('⚠️ Yangi post tagiga izoh yozolmadim.\n\n' + (/rights|administrator|restricted|kicked|not a member|CHAT_WRITE/i.test(e.message) ? 'Meni izohlar guruhiga <b>admin</b> qiling.'
-                  : /url/i.test(e.message) ? 'Tugmalardan birining havolasi noto\'g\'ri. Tugmalar bo\'limida tekshiring.' : 'Keyingi postda yana urinaman.') + '\n\n<i>' + h(e.message) + '</i>').catch(() => {});
+                for (const kim of new Set([this.ega, this.s.adm || this.ega])) await this.yoz('⚠️ Yangi post tagiga izoh yozolmadim.\n\n' + (/rights|administrator|restricted|kicked|not a member|CHAT_WRITE/i.test(e.message) ? 'Meni izohlar guruhiga <b>admin</b> qiling.'
+                  : /url/i.test(e.message) ? 'Tugmalardan birining havolasi noto\'g\'ri. Tugmalar bo\'limida tekshiring.' : 'Keyingi postda yana urinaman.') + '\n\n<i>' + h(e.message) + '</i>', undefined, kim).catch(() => {});
               }
             }
 
@@ -156,7 +159,8 @@ jobs:
             }
             async qoshildi(x) {
               if (x.chat.type !== 'supergroup' && x.chat.type !== 'group') return;
-              if (!x.from || x.from.id !== this.ega) return;
+              if (!x.from || !this.admin(x.from.id)) return;
+              this.kim = x.from.id;
               const y = x.new_chat_member.status;
               if (y === 'administrator' || y === 'member') await this.yoz(await this.tekshir()).catch(() => {});
             }
@@ -166,7 +170,8 @@ jobs:
               return this.yoz('💬 <b>Birinchi izoh boti</b>\n\n' + (this.s.ishla ? await this.tekshir() : '⏸ Hozir to\'xtatilgan, izoh yozmayman.'), [
                 [{ text: '👁 Izohni ko\'rish', callback_data: 'k' }],
                 [{ text: '✏️ Izoh matni', callback_data: 'm' }, { text: '🔘 Tugmalar', callback_data: 't' }],
-                [{ text: this.s.ishla ? '⏸ To\'xtatish' : '▶️ Yoqish', callback_data: 'i' }]]);
+                [{ text: this.s.ishla ? '⏸ To\'xtatish' : '▶️ Yoqish', callback_data: 'i' }],
+                ...(this.kim === this.ega ? [[{ text: this.s.adm ? '👤 2-admin: ' + this.s.adm : '👤 Ikkinchi admin qo\'shish', callback_data: 'a' }]] : [])]);
             }
             royxat() {
               return this.yoz('🔘 <b>Tugmalar</b>\n\nO\'zgartirish uchun bosing.', [
@@ -184,7 +189,7 @@ jobs:
             }
             async korsat() {
               try {
-                const { d } = await this.izoh(this.ega);
+                const { d } = await this.izoh(this.kim || this.ega);
                 if (d > 0) await this.yoz(d === 1 ? 'Maxsus belgi chiqmadi: Telegram buni bot egasida Premium bo\'lsagina ko\'rsatadi. Izoh ularsiz yuboriladi.' : 'Telegram ranglarni qabul qilmadi. Izoh rangsiz yuboriladi.');
                 return true;
               } catch (e) { await this.yoz('⚠️ Bunday izohni Telegram qabul qilmadi: <i>' + h(e.message) + '</i>'); return false; }
@@ -198,17 +203,24 @@ jobs:
               await this.saqla();
               return true;
             }
-            async sora(holat, matn) { this.s.holat = holat; await this.saqla(); return this.yoz(matn, [[{ text: '❌ Bekor qilish', callback_data: 'o' }]]); }
+            async sora(holat, matn) { this.s.holat = { ...holat, k: this.kim }; await this.saqla(); return this.yoz(matn, [[{ text: '❌ Bekor qilish', callback_data: 'o' }]]); }
 
             async bosildi(q) {
               await this.tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
-              if (q.from.id !== this.ega) return;
+              if (!this.admin(q.from.id)) return;
+              this.kim = q.from.id;
               const a = q.data[0], [d, r] = q.data.slice(1).split(':'), x = this.s.t.find(y => y.id === Number(d));
               if (this.s.holat) { this.s.holat = null; await this.saqla(); }
               if (a === 'o') return this.bosh();
               if (a === 'k') return this.korsat();
               if (a === 't') return this.royxat();
               if (a === 'i') { this.s.ishla = !this.s.ishla; await this.saqla(); return this.bosh(); }
+              if (a === 'a' || a === 'A') {
+                if (this.kim !== this.ega) return;
+                if (a === 'A') { this.s.adm = 0; await this.saqla(); return this.yoz('✅ Ikkinchi admin olib tashlandi.'); }
+                if (this.s.adm) return this.yoz('Ikkinchi admin: <code>' + this.s.adm + '</code>', [[{ text: '🗑 Olib tashlash', callback_data: 'A' }], [{ text: '⬅️ Orqaga', callback_data: 'o' }]]);
+                return this.sora({ n: 'adm' }, 'Ikkinchi akkauntning <b>ID raqamini</b> yuboring. U ham botni sozlay oladi.');
+              }
               if (a === 'm') return this.sora({ n: 'matn' }, 'Izohning yangi matnini yuboring. Qalin yoki qiya yozuv ham saqlanadi.\n\nHozirgisi:\n<code>' + h(this.s.matn) + '</code>');
               if (a === '+') {
                 if (this.s.t.length >= 12) return this.yoz('12 tadan ko\'p tugma qo\'yib bo\'lmaydi.');
@@ -231,10 +243,17 @@ jobs:
             }
 
             async xabar(m) {
-              const H = this.s.holat, matn = (m.text || '').trim();
+              const H = this.s.holat && (!this.s.holat.k || this.s.holat.k === this.kim) ? this.s.holat : null, matn = (m.text || '').trim();
               if (/^\/(start|admin)\b/.test(matn)) { this.s.holat = null; await this.saqla(); return this.bosh(); }
               if (!H) return this.bosh();
               if (!matn) return this.yoz('Oddiy matn yuboring.');
+              if (H.n === 'adm') {
+                if (this.kim !== this.ega) return;
+                if (!/^\d{5,15}$/.test(matn) || Number(matn) === this.ega) return this.yoz('Faqat boshqa akkauntning ID raqami kerak. Masalan: 123456789');
+                this.s.adm = Number(matn); this.s.holat = null; await this.saqla();
+                const bordi = await this.yoz('✅ Siz endi bu botni sozlay olasiz: /start', undefined, this.s.adm).then(() => true, () => false);
+                return this.yoz('✅ Qo\'shildi: <code>' + this.s.adm + '</code>\n\n' + (bordi ? 'O\'sha akkauntga xabar yubordim.' : 'Endi o\'sha akkauntdan shu botga kirib, <b>START</b> bosing.'));
+              }
               if (H.n === 'matn') {
                 if (matn.length > 1000) return this.yoz('Matn juda uzun, 1000 belgidan qisqa bo\'lsin.');
                 // Matn boshidagi bo'sh joy olib tashlansa, qalin yozuv o'rni ham shunga siljiydi
