@@ -356,6 +356,9 @@ jobs:
             },
           };
 
+          const EMOJI = /^[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+          const yalang = t => t.replace(/^[^\p{L}]+/u, '');
+
           export class Prompt extends DurableObject {
             constructor(ctx, env) {
               super(ctx, env);
@@ -381,8 +384,80 @@ jobs:
             sana(k) { const kk = kun() + k; this.q('INSERT INTO sn VALUES (?,1) ON CONFLICT(k) DO UPDATE SET n=n+1', kk); return this.bir('SELECT n FROM sn WHERE k=?', kk).n; }
             nechta(k) { const r = this.bir('SELECT n FROM sn WHERE k=?', kun() + k); return r ? r.n : 0; }
             get egasi() { return Number(String(this.env.ADMIN_ID).trim()); }
+            // Asosiy egasi yoki u /admin orqali qo'shgan ikkinchi admin
+            adminmi(kim) { return kim === this.egasi || kim === this.ol('adm2'); }
 
+            // ===== Premium emoji =====
+            // Juftliklar: oddiy emoji -> maxsus emoji. Admin /admin orqali qo'yadi, matn va tugmalarga o'zi almashtiriladi
+            get juft() { return this._juft ||= this.ol('juft') || {}; }
+            emRegex() {
+              const k = Object.keys(this.juft).sort((x, y) => y.length - x.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+              return k ? '(?<!\\u200d)(' + k + ')\\uFE0F?(?![\\u200d\\u{1F3FB}-\\u{1F3FF}])' : '';
+            }
+            bezMatn(t, rx) {
+              let ichki = 0; // kod va tayyor maxsus emoji ichiga tegmaydi
+              return String(t).split(/(<[^>]+>)/).map(q => {
+                if (q[0] === '<') { if (/^<(code|pre|tg-emoji)\b/.test(q)) ichki++; else if (/^<\/(code|pre|tg-emoji)>/.test(q)) ichki--; return q; }
+                return ichki > 0 ? q : q.replace(rx, (_, k) => '<tg-emoji emoji-id="' + this.juft[k].id + '">' + (EMOJI.test(k) ? k : this.juft[k].f) + '</tg-emoji>');
+              }).join('');
+            }
+            beza(b) {
+              const e = this.emRegex();
+              if (!e) return null;
+              const rx = new RegExp(e, 'gu'), bosh = new RegExp('^' + e + '\\s*(?=\\S)', 'u'), y = { ...b };
+              if (b.parse_mode === 'HTML') { if (b.text) y.text = this.bezMatn(b.text, rx); if (b.caption) y.caption = this.bezMatn(b.caption, rx); }
+              if (b.media?.parse_mode === 'HTML' && b.media.caption) y.media = { ...b.media, caption: this.bezMatn(b.media.caption, rx) };
+              const tug = q => q.map(x => { if (x.text === '𝕏' && this.juft['𝕏']) return { ...x, text: 'X', icon_custom_emoji_id: this.juft['𝕏'].id }; const z = bosh.exec(x.text); return z ? { ...x, text: x.text.slice(z[0].length), icon_custom_emoji_id: this.juft[z[1]].id } : x; });
+              for (const n of ['inline_keyboard', 'keyboard']) if (b.reply_markup?.[n]) y.reply_markup = { ...b.reply_markup, [n]: b.reply_markup[n].map(tug) };
+              return y;
+            }
+            static belgisi(r) { return !!r?.reply_markup?.inline_keyboard?.flat().some(x => x.icon_custom_emoji_id); }
             async tg(m, b) {
+              const y = /^(send|edit)/.test(m) && this.ol('pon') ? this.beza(b) : null;
+              if (!y) return this.tg1(m, b);
+              let r;
+              try { r = await this.tg1(m, y); } catch (e) {
+                // Telegram rad etdi, demak xabar ketmagan: oddiy emoji bilan qayta yuboradi
+                if (e.kut || !e.message.startsWith(m + ': ') || /blocked|deactivated|not modified/.test(e.message)) throw e;
+                return this.tg1(m, b);
+              }
+              // Premium tugasa Telegram belgilarni jimgina olib tashlaydi: tugmalar emojisiz qolmasin
+              if (Prompt.belgisi(y) && r?.message_id && !Prompt.belgisi(r)) {
+                this.qoy('pon', null);
+                await this.tg1('sendMessage', { chat_id: this.ol('adm2') || this.egasi, text: '⚠️ Telegram premium emojini ko\'rsatmayapti, oddiy emojiga qaytdim. Bot egasida Premium borligini tekshiring, keyin: /admin → ✨ Premium emoji → Sinash' }).catch(() => {});
+              }
+              return r;
+            }
+            // Juftliklarni bitta xabarda sinaydi: Telegram haqiqatan ko'rsatsa, yoqadi
+            async emojiSina(kim) {
+              const k = Object.keys(this.juft);
+              if (!k.length) { this.qoy('pon', null); return this.emojiPanel(kim); }
+              const y = this.beza({ chat_id: kim, parse_mode: 'HTML', text: '✨ Namuna:\n\n' + k.map(x => (EMOJI.test(x) ? x : this.juft[x].f) + ' → ' + x).join('\n'), reply_markup: { inline_keyboard: k.slice(0, 12).map(x => [{ text: x + ' Tugma', callback_data: 'Aj' }]) } });
+              // chapda oddiysi turishi uchun matnni qo'lda yig'amiz
+              y.text = '✨ <b>Namuna</b>\n\n' + k.map(x => '<code>' + x + '</code> → <tg-emoji emoji-id="' + this.juft[x].id + '">' + this.juft[x].f + '</tg-emoji>').join('\n');
+              let r;
+              try { r = await this.tg1('sendMessage', y); } catch (e) { this.qoy('pon', null); return this.yoz(kim, '⚠️ Telegram bu emojilarni qabul qilmadi: <i>' + h(e.message) + '</i>\n\nHozircha oddiy emoji ishlaydi.'); }
+              const ok = Prompt.belgisi(r) && (r.entities || []).some(x => x.type === 'custom_emoji');
+              this.qoy('pon', ok || null);
+              return this.yoz(kim, ok ? '✅ Premium emoji yoqildi. Endi botning hamma joyida shular chiqadi.' : '⚠️ Juftliklar saqlandi, lekin Telegram ularni ko\'rsatmadi. Bot egasi Premium akkaunt bo\'lishi kerak.\n\nEgalikni o\'tkazgach, <b>Sinash</b> tugmasini bosing.', ok ? null : [[{ text: '🔄 Sinash', callback_data: 'Ajn' }]], ok ? this.menyu(kim) : null);
+            }
+            emojiPanel(kim) {
+              const k = Object.keys(this.juft);
+              return this.yoz(kim, '✨ <b>Premium emoji</b>\n\nHolati: ' + (this.ol('pon') ? '✅ yoqilgan' : k.length ? '⏸ kutilyapti' : 'hali qo\'yilmagan') + '\nJuftliklar: ' + k.length + ' ta',
+                [[{ text: '➕ Emoji qo\'shish', callback_data: 'Aja' }], ...(k.length ? [[{ text: '🔄 Sinash', callback_data: 'Ajn' }, { text: '🗑 Hammasini olish', callback_data: 'Ajt' }]] : [])]);
+            }
+            // "🖼 (premium)" yoki faqat premium emoji: ikkinchisida uning oddiy ko'rinishi almashtiriladi
+            emojiOqi(m) {
+              const t = m.text || '', j = {}; let oldin = 0;
+              for (const e of (m.entities || []).filter(x => x.type === 'custom_emoji').sort((x, y) => x.offset - y.offset)) {
+                const f = t.slice(e.offset, e.offset + e.length), bor = t.slice(oldin, e.offset).trim().split(/[\s=→>-]+/).filter(Boolean).pop() || '';
+                const kalit = (EMOJI.test(bor) && bor.length <= 14 || bor === '𝕏' ? bor : f).replace(/\uFE0F/g, '');
+                if (/^\d{5,25}$/.test(e.custom_emoji_id) && EMOJI.test(f)) j[kalit] = { id: e.custom_emoji_id, f };
+                oldin = e.offset + e.length;
+              }
+              return j;
+            }
+            async tg1(m, b) {
               const r = await fetch('https://api.telegram.org/bot' + this.env.PROMPT_TOKEN + '/' + m,
                 { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b), signal: AbortSignal.timeout(20000) });
               const j = await r.json();
@@ -410,7 +485,7 @@ jobs:
             pr(id) { return this.bir('SELECT * FROM pm WHERE id=?', Number(id) || 0); }
             menyu(kim) {
               const k = [[M.r], [M.i], [M.v, M.d], [M.p, M.y]];
-              if (kim === this.egasi) k.push([M.a]);
+              if (this.adminmi(kim)) k.push([M.a]);
               return { keyboard: k.map(q => q.map(text => ({ text }))), resize_keyboard: true, is_persistent: true };
             }
             tarmoqlar() { const s = this.s; return Object.keys(TARMOQ).filter(k => s[k]).map(k => ({ text: TARMOQ[k][0], url: s[k] })); }
@@ -430,7 +505,7 @@ jobs:
                 const x = String(e.message || e);
                 if (/blocked|deactivated/.test(x)) return;
                 console.error(x);
-                if (kim === this.egasi) await this.yoz(kim, '⚠️ Xato chiqdi. Shuni nusxalab, Claude chatiga tashlang:\n<code>' + h(x) + '</code>').catch(() => {});
+                if (this.adminmi(kim)) await this.yoz(kim, '⚠️ Xato chiqdi. Shuni nusxalab, Claude chatiga tashlang:\n<code>' + h(x) + '</code>').catch(() => {});
                 else await this.yoz(kim, 'Nimadir xato ketdi. Birozdan keyin qayta urinib ko\'ring.').catch(() => {});
               }
             }
@@ -461,7 +536,7 @@ jobs:
                 o = this.odam(kim);
               }
               if (keyin) this.qoy('keyin' + kim, keyin);
-              if (kim !== this.egasi && !await this.azomi(kim)) {
+              if (!this.adminmi(kim) && !await this.azomi(kim)) {
                 await this.yoz(kim, o.sovga ? '😕 Siz kanaldan chiqib ketibsiz.\n\nBotdan foydalanish uchun <b>yana obuna bo\'ling</b>. ' + h(this.s.nom) + 'laringiz saqlanib turibdi: ' + this.t(o.token)
                   : '👋 Salom! Bu yerda chiroyli AI rasmlarning <b>tayyor promptlari</b> bor.\n\nBoshlash uchun kanalga obuna bo\'ling. Sovg\'a: <b>' + this.t(this.s.bosh) + '</b>',
                   [[{ text: '📢 Kanalga qo\'shilish', url: HAVOLA }], [{ text: '✅ Obuna bo\'ldim', callback_data: 'a' }]]);
@@ -482,11 +557,13 @@ jobs:
               let t = (m.text || '').trim(), kimdan = null, keyin = null;
               const st = t.match(/^\/start(?:@\w+)?(?:\s+(?:p(\d{1,9})|(i))?_(\d{1,16}))?/);
               if (st) { kimdan = Number(st[3]) || null; keyin = st[2] ? -1 : Number(st[1]) || null; }  // -1: ismga rasm
+              // Premium belgi yoqilganda tugma matni emojisiz keladi
+              t = Object.values(M).find(x => yalang(x) === t) || t;
               const buyruq = st || t.startsWith('/') || Object.values(M).includes(t);
               if (buyruq) this.qoy('h' + kim, null);
               if (!await this.otkaz(kim, kimdan, keyin)) return;
               const holat = this.ol('h' + kim);
-              if (kim === this.egasi && await this.adminXabar(m, t, kim, holat, buyruq)) return;
+              if (this.adminmi(kim) && await this.adminXabar(m, t, kim, holat, buyruq)) return;
               if (st) {
                 if (keyin) { this.qoy('keyin' + kim, null); if (keyin === -1) return this.ismSora(kim); if (this.pr(keyin)?.ochiq) return this.royxat(kim, keyin); }
                 return this.yoz(kim, 'Kerakli bo\'limni tanlang 👇', null, this.menyu(kim));
@@ -512,7 +589,7 @@ jobs:
               const oldin = this.bir('SELECT pr FROM ol WHERE odam=? AND pr=?', kim, p.id), bor = this.odam(kim).token >= p.narx;
               const k = [];
               if (n > 1) k.push([{ text: '⬅️ Oldingi', callback_data: 'g:' + r[(i - 1 + n) % n] }, { text: (i + 1) + '/' + n, callback_data: 'n' }, { text: 'Keyingi ➡️', callback_data: 'g:' + r[(i + 1) % n] }]);
-              k.push([{ text: oldin || kim === this.egasi ? '✅ Promptni ko\'rish' : (bor ? '🎁' : '🔒') + ' Promptni olish: ' + this.t(p.narx), callback_data: 'o:' + p.id }]);
+              k.push([{ text: oldin || this.adminmi(kim) ? '✅ Promptni ko\'rish' : (bor ? '🎁' : '🔒') + ' Promptni olish: ' + this.t(p.narx), callback_data: 'o:' + p.id }]);
               if (p.video) k.push([{ text: '🎬 Qanday yasalganini ko\'rish', url: p.video }]);
               return { p, caption: '<b>' + h(p.nom) + '</b>', k };
             }
@@ -522,7 +599,7 @@ jobs:
               return this.tg('sendPhoto', { chat_id: kim, photo: v.p.rasm, caption: v.caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: v.k } });
             }
             async ol1(kim, id, javob, msg) {
-              const p = this.pr(id), men = kim === this.egasi;
+              const p = this.pr(id), men = this.adminmi(kim);
               const oldin = p && this.bir('SELECT pr FROM ol WHERE odam=? AND pr=?', kim, p.id);
               if (!p || (!p.ochiq && !men && !oldin)) return javob('Bu prompt endi yo\'q', true);
               let yechildi = false;
@@ -584,7 +661,7 @@ jobs:
             }
             async ismOl(kim, k, ism, javob) {
               if (!USLUB[k] || !ISM.test(ism || '')) return javob('Ismni qaytadan yozing', true);
-              const men = kim === this.egasi, narx = this.s.ism, bor = this.bir('SELECT us FROM im WHERE odam=? AND ism=? AND us=?', kim, ism, k);
+              const men = this.adminmi(kim), narx = this.s.ism, bor = this.bir('SELECT us FROM im WHERE odam=? AND ism=? AND us=?', kim, ism, k);
               let yechildi = false;
               if (!men && !bor) {
                 if (!this.bir('UPDATE us SET token=token-? WHERE id=? AND token>=? RETURNING token', narx, kim, narx)) {
@@ -715,7 +792,7 @@ jobs:
                 const o = this.bir('UPDATE us SET token=token+?, kun=? WHERE id=? AND (kun IS NULL OR kun<>?) RETURNING token', this.s.kunlik, kun(), kim, kun());
                 return javob(o ? '+' + this.t(this.s.kunlik) + '\nJami: ' + this.t(o.token) + '\nErtaga yana keling!' : 'Bugungisini olgansiz. Ertaga keling!', true);
               }
-              if (a.startsWith('A')) { if (kim !== this.egasi) return javob(); return this.adminTugma(a, n, z, kim, msg, javob); }
+              if (a.startsWith('A')) { if (!this.adminmi(kim)) return javob(); return this.adminTugma(a, n, z, kim, msg, javob); }
               await javob();
               if (a === 'g') return msg?.photo ? this.varaqla(kim, n, msg).catch(e => { if (!/not modified/.test(e.message)) throw e; }) : this.royxat(kim, n);
               if (a === 'r') return this.royxat(kim);
@@ -749,7 +826,8 @@ jobs:
                 [{ text: '🎯 Vazifalar', callback_data: 'Av' }, { text: this.s.belgi + ' Miqdorlar', callback_data: 'As' }],
                 [{ text: '🔗 Tarmoqlar', callback_data: 'At' }, { text: '🏷 Token nomi', callback_data: 'An' }],
                 ...(this.env.AI && !this.ol('seriaTugadi') ? [[{ text: '🤖 20 ta tayyor promptni yasash', callback_data: 'Ar' }]] : []),
-                [{ text: '📊 Statistika', callback_data: 'Ac' }, { text: '📣 Hammaga xabar', callback_data: 'Ax' }]]);
+                [{ text: '📊 Statistika', callback_data: 'Ac' }, { text: '📣 Hammaga xabar', callback_data: 'Ax' }],
+                [{ text: '✨ Premium emoji', callback_data: 'Aj' }, ...(kim === this.egasi ? [{ text: '👤 Ikkinchi admin', callback_data: 'Au' }] : [])]]);
             }
             // Tayyor to'plamdan bitta rasm yasaydi
             async yasa(ser) {
@@ -818,6 +896,21 @@ jobs:
               if (/^\/bekor/.test(t)) { await this.yoz(kim, 'Bekor qilindi.', null, this.menyu(kim)); return true; }
               if (t === M.a || /^\/admin/.test(t)) { await this.admin(kim); return true; }
               if (buyruq) return false;
+              if (H?.A === 'emoji') {
+                const j = this.emojiOqi(m), n = Object.keys(j).length;
+                if (!n) { await this.yoz(kim, 'Bu xabarda premium emoji topmadim. Uni Premium akkauntdan yuboring.\n\nBekor qilish: /bekor'); return true; }
+                const y = { ...this.juft, ...j };
+                if (Object.keys(y).length > 40) { await this.yoz(kim, '40 tadan ko\'p bo\'lmasin.'); return true; }
+                this.qoy('h' + kim, null); this._juft = null; this.qoy('juft', y);
+                await this.emojiSina(kim); return true;
+              }
+              if (H?.A === 'adm2') {
+                if (kim !== this.egasi) return false;
+                if (!/^\d{5,15}$/.test(t) || Number(t) === this.egasi) { await this.yoz(kim, 'Boshqa akkauntning ID raqamini yuboring. Bekor qilish: /bekor'); return true; }
+                this.qoy('h' + kim, null); this.qoy('adm2', Number(t));
+                const bordi = await this.yoz(Number(t), '✅ Siz endi bu botning adminisiz. Boshlash: /admin').then(() => true, () => false);
+                await this.yoz(kim, '✅ Qo\'shildi: <code>' + t + '</code>\n\n' + (bordi ? 'O\'sha akkauntga xabar yubordim.' : 'Endi o\'sha akkauntdan shu botga kirib, <b>START</b> bosing.')); return true;
+              }
               if (m.photo && !H?.n) {
                 const k = m.photo[m.photo.length - 1], c = (m.caption || '').trim();
                 if (m.media_group_id) {
@@ -903,6 +996,16 @@ jobs:
                 return msg && this.tg('editMessageText', { chat_id: kim, message_id: msg.message_id, text: '📣 Yuborilyapti. Tugagach yozaman.' }).catch(() => {});
               }
               await javob();
+              if (a === 'Aj') return this.emojiPanel(kim);
+              if (a === 'Ajn') return this.emojiSina(kim);
+              if (a === 'Ajt') { this._juft = null; this.qoy('juft', null); this.qoy('pon', null); return this.yoz(kim, '✅ Oddiy emojilar qaytdi.', null, this.menyu(kim)); }
+              if (a === 'Aja') return this.sora(kim, { A: 'emoji' }, 'Bitta xabarda juftlab yuboring: avval oddiy emoji, yonida premium emoji. Har qatorda bittadan.\n\nBotda ishlatiladiganlari, nusxalab oling:\n<code>' + [...new Set(['🖼', '✍️', '🎯', '👥', '👤', '❓', '⚙️', this.s.belgi, '📢', '✅', '🎉', '🔒', '🎁', '📸', '𝕏'])].join('\n') + '</code>\n\nHammasi shart emas, yoqqanini qo\'ying.');
+              if (a === 'Au' || a === 'Auo') {
+                if (kim !== this.egasi) return;
+                const b = this.ol('adm2');
+                if (a === 'Auo') { this.qoy('adm2', null); if (b) this.qoy('h' + b, null); return this.yoz(kim, '✅ Ikkinchi admin olib tashlandi.'); }
+                return b ? this.yoz(kim, 'Ikkinchi admin: <code>' + b + '</code>', [[{ text: '🗑 Olib tashlash', callback_data: 'Auo' }]]) : this.sora(kim, { A: 'adm2' }, 'Ikkinchi akkauntning <b>ID raqamini</b> yuboring.');
+              }
               if (a === 'Af') return this.sora(kim, { A: 'ras', id: P.id }, '«' + h(P.nom) + '» uchun yangi rasmni yuboring.');
               if (a === 'Ag') {
                 if (P.ser === null || !TAYYOR[P.ser]) return;
