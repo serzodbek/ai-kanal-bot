@@ -404,10 +404,13 @@ jobs:
             beza(b) {
               const e = this.emRegex();
               if (!e) return null;
-              const rx = new RegExp(e, 'gu'), bosh = new RegExp('^' + e + '\\s*(?=\\S)', 'u'), y = { ...b };
+              const rx = new RegExp(e, 'gu'), bosh = new RegExp('^' + e + '\\s*(?=\\S)', 'u'), oxir = new RegExp('(?<=[\\p{L}])\\s+' + e + '$', 'u'), y = { ...b };
               if (b.parse_mode === 'HTML') { if (b.text) y.text = this.bezMatn(b.text, rx); if (b.caption) y.caption = this.bezMatn(b.caption, rx); }
               if (b.media?.parse_mode === 'HTML' && b.media.caption) y.media = { ...b.media, caption: this.bezMatn(b.media.caption, rx) };
-              const tug = q => q.map(x => { if (x.text === '𝕏' && this.juft['𝕏']) return { ...x, text: 'X', icon_custom_emoji_id: this.juft['𝕏'].id }; const z = bosh.exec(x.text); return z ? { ...x, text: x.text.slice(z[0].length), icon_custom_emoji_id: this.juft[z[1]].id } : x; });
+              const tug = q => q.map(x => { if (x.text === '𝕏' && this.juft['𝕏']) return { ...x, text: 'X', icon_custom_emoji_id: this.juft['𝕏'].id }; const z = bosh.exec(x.text);
+                if (z) return { ...x, text: x.text.slice(z[0].length), icon_custom_emoji_id: this.juft[z[1]].id };
+                const o = oxir.exec(x.text); // "Keyingi ➡️": belgi oxirida bo'lsa ham almashadi, Telegram uni matn oldiga qo'yadi
+                return o ? { ...x, text: x.text.slice(0, o.index), icon_custom_emoji_id: this.juft[o[1]].id } : x; });
               for (const n of ['inline_keyboard', 'keyboard']) if (b.reply_markup?.[n]) y.reply_markup = { ...b.reply_markup, [n]: b.reply_markup[n].map(tug) };
               return y;
             }
@@ -999,7 +1002,7 @@ jobs:
               if (a === 'Aj') return this.emojiPanel(kim);
               if (a === 'Ajn') return this.emojiSina(kim);
               if (a === 'Ajt') { this._juft = null; this.qoy('juft', null); this.qoy('pon', null); return this.yoz(kim, '✅ Oddiy emojilar qaytdi.', null, this.menyu(kim)); }
-              if (a === 'Aja') return this.sora(kim, { A: 'emoji' }, 'Bitta xabarda juftlab yuboring: avval oddiy emoji, yonida premium emoji. Har qatorda bittadan.\n\nBotda ishlatiladiganlari, nusxalab oling:\n<code>' + [...new Set([this.s.belgi, ...'🖼 ✍️ 🎯 👥 👤 ❓ 📢 👋 🎉 👇 😕 🔒 🎁 🎬 📋 📤 💡 🎨 📂 🔕 🔔 📅 🔑 ✅ ❌ 🙂 🔎 🔥 📸 ▶️ 𝕏 ⬅️ 🆕 👀 ⏳ 🌹 ✨ 🌃 🎄 ❄️ 🍫 🎂 ⚽ 🧵 🎈 ⚙️ ➕ 💰 🔗 🏷 🤖 📊 📣 ⏸ ✏️ 🗑 🔄 ⚠️'.split(' ')])].join('\n') + '</code>\n\nHammasi shart emas, yoqqanini qo\'ying.');
+              if (a === 'Aja') return this.sora(kim, { A: 'emoji' }, 'Bitta xabarda juftlab yuboring: avval oddiy emoji, yonida premium emoji. Har qatorda bittadan.\n\nBotda ishlatiladiganlari, nusxalab oling:\n<code>' + [...new Set([this.s.belgi, ...'🖼 ✍️ 🎯 👥 👤 ❓ 📢 👋 🎉 👇 😕 🔒 🎁 🎬 📋 📤 💡 🎨 📂 🔕 🔔 📅 🔑 ✅ ❌ 🙂 🔎 🔥 📸 ▶️ 𝕏 ⬅️ ➡️ 🆕 👀 ⏳ 🌹 ✨ 🌃 🎄 ❄️ 🍫 🎂 ⚽ 🧵 🎈 ⚙️ ➕ 💰 🔗 🏷 🤖 📊 📣 ⏸ ✏️ 🗑 🔄 ⚠️'.split(' ')])].join('\n') + '</code>\n\nHammasi shart emas, yoqqanini qo\'ying.');
               if (a === 'Au' || a === 'Auo') {
                 if (kim !== this.egasi) return;
                 const b = this.ol('adm2');
